@@ -5494,6 +5494,18 @@ const RIGHT_PRICE_SCALE_MIN_WIDTH = 60;
 // ══════════════════════════════════════════════════════════
 const drawings = [];
 let selectedDrawingId = null;
+// Instrumento (fuente+símbolo) al que pertenece lo que hay AHORA MISMO en
+// `drawings` — null hasta que loadChart() termine de resolverlo la primera
+// vez. Bug reportado: cambiar de símbolo (o de fuente — MT5 NAS100 a
+// Hyperliquid xyz:XYZ100) no vaciaba ni recargaba `drawings`, así que los
+// trazos de un instrumento seguían viéndose, reproyectados, en el
+// siguiente — td_drawings era UNA sola bolsa global, sin distinguir
+// instrumento (a diferencia de operaciones/alertas, que sí filtran por
+// symbol). Ver el swap en loadChart() y _drawingsStorageKeyForKey abajo.
+let _drawingsInstrument = null;
+function _drawingsKeyFor(dataSource, symbol){ return (dataSource || 'mt5') + '::' + String(symbol || ''); }
+function _drawingsRawKey(instrumentKey){ return 'td_drawings__' + instrumentKey; }
+function _drawingsStorageKeyForKey(instrumentKey){ return lsKey(_drawingsRawKey(instrumentKey)); }
 
 const toolDefaults = {
   color: '#c9a84c',
@@ -5664,13 +5676,25 @@ let _suppressDrawingBroadcast = false;
 let _drawingsSyncTimer = null;
 function _flushDrawingsSync(){
   _drawingsSyncTimer = null;
-  // Guardado — por pane (lsKey), así un refresh REAL del navegador (F5,
-  // no el botón "Refresh chart" de acá, que no recarga la página) no
-  // borra lo que había dibujado. SIEMPRE corre, venga el cambio de este
-  // mismo panel o de un sync recibido de otro — ver el porqué del "return"
-  // de más abajo, que es justo lo contrario (eso si depende de quién lo
-  // originó).
-  lsSet(lsKey('td_drawings'), JSON.stringify(serializeDrawings()));
+  // Guardado — por pane (lsKey) Y por instrumento (_drawingsInstrument,
+  // ver su comentario junto a `drawings`), así un refresh REAL del
+  // navegador (F5, no el botón "Refresh chart" de acá, que no recarga la
+  // página) no borra lo que había dibujado, y además no lo mezcla con lo
+  // de otro símbolo/fuente. SIEMPRE corre, venga el cambio de este mismo
+  // panel o de un sync recibido de otro — ver el porqué del "return" de
+  // más abajo, que es justo lo contrario (eso sí depende de quién lo
+  // originó). _drawingsInstrument puede ser null acá solo si esto corre
+  // ANTES de que loadChart() termine la primera vez (no debería pasar en
+  // la práctica, pero cae a STATE.symbol/dataSource actual en vez de
+  // reventar).
+  const _serialized = JSON.stringify(serializeDrawings());
+  lsSet(_drawingsStorageKeyForKey(_drawingsInstrument || _drawingsKeyFor(STATE.dataSource, STATE.symbol)), _serialized);
+  // Espejo en la clave vieja ('td_drawings', sin instrumento) — la usan
+  // tal cual DESIGN_PANE_KEYS (guardar/aplicar "Designs" lee esa lista de
+  // nombres de clave literal, sin saber de instrumentos) y el fallback de
+  // migración de más abajo. Reflejar acá lo último que se guardó mantiene
+  // ese camino andando sin tener que enseñarle a Designs sobre instrumentos.
+  lsSet(lsKey('td_drawings'), _serialized);
   // _suppressDrawingBroadcast evita el ECO infinito entre paneles (que lo
   // que ACABO de recibir de otro panel no se lo rebote de vuelta) — pero
   // eso es solo sobre el BROADCAST, no sobre el guardado de arriba. Antes
@@ -10923,6 +10947,18 @@ function applyDesign(name){
   for (let i = 1; i <= layout; i++) {
     const pane = (d.panes && d.panes[i]) || {};
     DESIGN_PANE_KEYS.forEach(k => { if (k in pane) lsSet(k + paneSuffix(i), pane[k]); });
+    // 'td_drawings' (plano, sin instrumento) es el que lee DESIGN_PANE_KEYS
+    // arriba — pero desde el fix de dibujos por instrumento, lo que el
+    // arranque realmente restaura es la clave td_drawings__<fuente>::<símbolo>
+    // (ver _drawingsStorageKeyForKey/loadChart). Sin esto, aplicar un Design
+    // escribía el valor plano pero el arranque post-reload lo ignoraba
+    // (encontraba la clave por instrumento de ESE símbolo ya puesta por un
+    // uso normal anterior, y esa gana por ser la "primaria").
+    if ('td_drawings' in pane) {
+      const ds = pane['td_datasource'] || lsGet('td_datasource' + paneSuffix(i)) || 'mt5';
+      const sym = pane['td_symbol'] || lsGet('td_symbol' + paneSuffix(i));
+      if (sym) lsSet(_drawingsRawKey(_drawingsKeyFor(ds, sym)) + paneSuffix(i), pane['td_drawings']);
+    }
   }
   Object.entries(d.globals || {}).forEach(([k, v]) => lsSet(k, v));
   if (d.split != null) lsSet('td_grid_split_' + layout, d.split);
@@ -18205,6 +18241,27 @@ async function loadChart(symbol, timeframe, _isUppercaseRetry) {
     startCountdown(timeframe, last.time, json.serverTime);
     _notifySymbolTfChange(symbol, timeframe);
 
+    // Dibujos por instrumento (fuente+símbolo) — ver el comentario grande
+    // junto a `drawings`/_drawingsInstrument. Bug reportado: pasar de un
+    // símbolo (NAS100 en MT5) a su equivalente en otra fuente (xyz:XYZ100
+    // en Hyperliquid) seguía mostrando los dibujos del primero, reproyectados
+    // sobre el segundo — nada vaciaba ni recargaba `drawings` al cambiar de
+    // símbolo/fuente, solo al cambiar de TF (eso sí debe conservarlos, ver
+    // el comentario de zentinelDrawingsSync). _drawingsInstrument null acá
+    // es la primera carga de la página — eso lo resuelve aparte el bloque
+    // de arranque (ver su propio applyExternalDrawings), así que acá solo
+    // se anota el instrumento sin tocar `drawings` para no pisarlo.
+    const _newDrawingsKey = _drawingsKeyFor(STATE.dataSource, symbol);
+    if (_drawingsInstrument === null) {
+      _drawingsInstrument = _newDrawingsKey;
+    } else if (_drawingsInstrument !== _newDrawingsKey) {
+      lsSet(_drawingsStorageKeyForKey(_drawingsInstrument), JSON.stringify(serializeDrawings()));
+      let _savedForNew = [];
+      try { _savedForNew = JSON.parse(lsGet(_drawingsStorageKeyForKey(_newDrawingsKey)) || '[]'); } catch(e){}
+      applyExternalDrawings(Array.isArray(_savedForNew) ? _savedForNew : []);
+      _drawingsInstrument = _newDrawingsKey;
+    }
+
   } catch(err) {
     // El input de símbolo se muestra todo en mayúsculas por CSS
     // (text-transform), pero eso es solo cosmético — lo que viaja al
@@ -20472,7 +20529,17 @@ function downloadTradesCsv(){
   document.getElementById('btn-volume').classList.toggle('active', volumeVisible);
   loadChart(STATE.symbol,STATE.timeframe).then(() => {
     try {
-      const saved = JSON.parse(lsGet(lsKey('td_drawings')) || '[]');
+      // _drawingsInstrument ya quedó fijado por el loadChart() de arriba
+      // (primera carga — ver su comentario). Si todavía no hay nada
+      // guardado bajo la clave por instrumento (primera vez que corre esta
+      // versión), migrar lo que haya en la clave vieja ('td_drawings',
+      // una sola bolsa global sin distinguir símbolo/fuente) tratándolo
+      // como perteneciente a ESTE instrumento — es lo más razonable dado
+      // que, antes de este fix, esa bolsa siempre reflejaba el último
+      // símbolo que se había mirado.
+      const key = _drawingsStorageKeyForKey(_drawingsInstrument);
+      const raw = lsGet(key) ?? lsGet(lsKey('td_drawings'));
+      const saved = JSON.parse(raw || '[]');
       if (Array.isArray(saved) && saved.length) applyExternalDrawings(saved);
     } catch(e){}
   });
