@@ -256,6 +256,29 @@
   }
   #watchtower-bias-badge .wt-row:last-child { border-bottom: none; font-weight: 600; }
 
+  /* ─── MANIPULATION LEG — tabla de stats, mismo look que el badge de bias ── */
+  #manip-leg-stats-badge {
+    position: absolute;
+    display: none;
+    flex-direction: column;
+    background: var(--wt-bias-bg, rgba(255,255,255,0.08));
+    border: 1px solid var(--wt-bias-border, rgba(255,255,255,0.15));
+    border-radius: 3px;
+    font-family: var(--font-mono);
+    font-size: 9px;
+    color: var(--wt-bias-color, #cccccc);
+    z-index: 16;
+    pointer-events: none;
+    white-space: nowrap;
+    overflow: hidden;
+  }
+  #manip-leg-stats-badge .wt-row {
+    padding: 2px 7px;
+    text-align: center;
+    border-bottom: 1px solid var(--wt-bias-border, rgba(255,255,255,0.1));
+  }
+  #manip-leg-stats-badge .wt-row:last-child { border-bottom: none; font-weight: 600; }
+
   /* ─── Chips de acceso directo a config de indicadores custom ──── */
   /* Fijos arriba a la izquierda del chart, visibles siempre que el
      indicador esté activo — no dependen de acertarle a un dibujo fino
@@ -2293,6 +2316,7 @@
         <span class="ohlcv-val"><b>V</b><span id="ohlc-v">—</span></span>
       </div>
       <div id="watchtower-bias-badge"></div>
+      <div id="manip-leg-stats-badge"></div>
       <div id="chart-indicator-chips"></div>
       <div id="replay-pick-hint" class="hidden">Click a candle to start replay (Esc to cancel)</div>
       <div id="loading-overlay">
@@ -5281,6 +5305,34 @@ const FVG_MULTI_TF_DEFAULTS = {
   showH4Bull:false, showH4Bear:false, h4Count:1, h4BullColor:'rgba(76,175,80,0.2)', h4BearColor:'rgba(158,158,158,0.2)',
   showDBull:false, showDBear:false, dCount:1, dBullColor:'rgba(76,175,80,0.2)', dBearColor:'rgba(158,158,158,0.2)',
 };
+
+// ══════════════════════════════════════════════════════════
+//  MANIPULATION LEG ZENTINEL — defaults. HTF correlativo (useAuto) o
+//  manual (htfManual) — ver MANIP_LEG_HTF_MAP/mlHtfCfg más abajo, misma
+//  idea que SNIPER_HTF_MAP pero con la tabla EXACTA del switch del Pine
+//  original (1->15, 2->16, 3->30, 5->60, 15->240, 30/60->D, cualquier
+//  otro TF del chart -> D, ese es el fallback literal del Pine).
+// ══════════════════════════════════════════════════════════
+const MANIP_LEG_DEFAULTS = {
+  enabled:false,
+  useAuto:true, htfManual:'1h',
+  maxHist:15,
+  showPhases:true,
+  // colBull/colBear: color de la fase Manipulación (y del modo simple/doji
+  // cuando no hay fases). colBullD/colBearD: color de la fase Distribución
+  // — separado a pedido del usuario (antes M y D compartían color y solo
+  // cambiaba la transparencia alphaM/alphaD).
+  colBull:'#00ff00', colBear:'#ff0000', colDoji:'#808080',
+  colBullD:'#00ff00', colBearD:'#ff0000',
+  alphaM:75, alphaD:45, alphaSimple:60,
+  // showOpen pinta siempre la línea de la HTF en curso (igual que el Pine
+  // original); openHistCount es un agregado nuestro: cuántas HTF selladas
+  // hacia atrás también se les dibuja la línea de Open.
+  showOpen:true, colOpen:'#ffff00', widthOpen:2, styleOpen:'solid', openHistCount:5,
+  showMark:true,
+  showSep:true, colSep:'rgba(255,255,255,0.6)', widthSep:1, styleSep:'dashed',
+  showStats:true,
+};
 const STATE = {
   dataSource: lsGet(lsKey('td_datasource')) || 'binance', // 'mt5' | 'binance'
   // Tipo de gráfico de la serie principal — 'candles' | 'hollow' | 'bars'
@@ -5322,6 +5374,7 @@ const STATE = {
   fractalModel: Object.assign({}, FRACTAL_MODEL_DEFAULTS, JSON.parse(lsGet(lsKey('td_fractal_model')) || '{}')),
   statMap2: Object.assign({}, STAT_MAP_2_DEFAULTS, JSON.parse(lsGet(lsKey('td_stat_map2')) || '{}')),
   fvgMultiTf: Object.assign({}, FVG_MULTI_TF_DEFAULTS, JSON.parse(lsGet(lsKey('td_fvg_multitf')) || '{}')),
+  manipLeg: Object.assign({}, MANIP_LEG_DEFAULTS, JSON.parse(lsGet(lsKey('td_manip_leg')) || '{}')),
   chartSettings: Object.assign({}, CHART_SETTINGS_DEFAULTS, JSON.parse(lsGet(lsKey('td_chart_settings')) || '{}')),
   indicatorStyles: JSON.parse(lsGet(lsKey('td_ind_styles')) || '{}'),
   // Templates NOMBRADOS por indicador — {nombreIndicador: {nombreTemplate:
@@ -5355,12 +5408,14 @@ STATE.sweeps.enabled = STATE.indicators.includes('Sweeps');
 STATE.fractalModel.enabled = STATE.indicators.includes('Fractal Model');
 STATE.statMap2.enabled = STATE.indicators.includes('Stat Map 2');
 STATE.fvgMultiTf.enabled = STATE.indicators.includes('FVG Multi TF');
+STATE.manipLeg.enabled = STATE.indicators.includes('Manipulation Leg');
 function saveWatchtowerState(){ lsSet(lsKey('td_watchtower'), JSON.stringify(STATE.watchtower)); }
 function saveSniperState(){ lsSet(lsKey('td_sniper'), JSON.stringify(STATE.sniper)); }
 function saveFractalModelState(){ lsSet(lsKey('td_fractal_model'), JSON.stringify(STATE.fractalModel)); }
 function saveSweepsState(){ lsSet(lsKey('td_sweeps'), JSON.stringify(STATE.sweeps)); }
 function saveStatMap2State(){ lsSet(lsKey('td_stat_map2'), JSON.stringify(STATE.statMap2)); }
 function saveFvgMultiTfState(){ lsSet(lsKey('td_fvg_multitf'), JSON.stringify(STATE.fvgMultiTf)); }
+function saveManipLegState(){ lsSet(lsKey('td_manip_leg'), JSON.stringify(STATE.manipLeg)); }
 function saveHiddenIndicatorsState(){ lsSet(lsKey('td_ind_hidden'), JSON.stringify(STATE.hiddenIndicators)); }
 function isIndicatorHidden(name){ return STATE.hiddenIndicators.includes(name); }
 function toggleIndicatorVisibility(name){
@@ -5374,6 +5429,7 @@ function toggleIndicatorVisibility(name){
   else if (name === 'Fractal Model') { if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
   else if (name === 'Stat Map 2') { if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
   else if (name === 'FVG Multi TF') { if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+  else if (name === 'Manipulation Leg') { if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
   else if (name === 'RSI') renderRsi();
   else if (overlays[name]) overlays[name].applyOptions({ visible: !isIndicatorHidden(name) });
 }
@@ -5410,6 +5466,7 @@ function getIndSettingsObject(name){
   if (name === 'Fractal Model') return STATE.fractalModel;
   if (name === 'Stat Map 2') return STATE.statMap2;
   if (name === 'FVG Multi TF') return STATE.fvgMultiTf;
+  if (name === 'Manipulation Leg') return STATE.manipLeg;
   if (name === 'RSI') return getRsiSettings();
   const def = INDICATOR_DEFS.find(d => d.name === name);
   return getIndicatorStyle(name, def || {});
@@ -5440,6 +5497,10 @@ function setIndSettingsObject(name, obj){
     STATE.fvgMultiTf = Object.assign({}, FVG_MULTI_TF_DEFAULTS, obj, { enabled: STATE.fvgMultiTf.enabled });
     saveFvgMultiTfState();
     if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate();
+  } else if (name === 'Manipulation Leg') {
+    STATE.manipLeg = Object.assign({}, MANIP_LEG_DEFAULTS, obj, { enabled: STATE.manipLeg.enabled });
+    saveManipLegState();
+    if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate();
   } else if (name === 'RSI') {
     STATE.indicatorStyles['RSI'] = obj;
     saveIndicatorStylesState();
@@ -11219,6 +11280,7 @@ const INDICATOR_DEFS = [
   { name:'Fractal Model', desc:'HTF sweep + C2/C3/C4 + CISD + Early CISD (FM°)', color:'#3d8bfd', custom:true },
   { name:'Stat Map 2', desc:'Port del OHLC StatMap Multi-Timeframe — 4 TFs configurables con niveles Manip/Dist/AvgHL', color:'#aa44ff', custom:true },
   { name:'FVG Multi TF', desc:'Fair Value Gaps en el TF actual + M3/M5/M15/M30/H1/H4/D, con niveles internos 0.25/0.50/0.75 en los HTF', color:'#ffb300', custom:true },
+  { name:'Manipulation Leg', desc:'Divide cada vela HTF (auto o manual) en fase de Manipulación (mecha contraria) y Distribución (expansión real), con tabla de stats de la tesis', color:'#e0527a', custom:true },
 ];
 
 function openIndicatorModal() {
@@ -11260,6 +11322,7 @@ function applyIndicatorsList(selected) {
       else if(name==='Fractal Model'){ STATE.fractalModel.enabled=false; saveFractalModelState(); if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
       else if(name==='Stat Map 2'){ STATE.statMap2.enabled=false; saveStatMap2State(); if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
       else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=false; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+      else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=false; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
       else if(name==='RSI'){ destroyRsiChart(); }
     }
     else if(overlays[name]){ chart.removeSeries(overlays[name]); delete overlays[name]; }
@@ -11303,6 +11366,7 @@ function addIndicatorSeries(name) {
     else if(name==='Fractal Model'){ STATE.fractalModel.enabled=true; saveFractalModelState(); if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
     else if(name==='Stat Map 2'){ STATE.statMap2.enabled=true; saveStatMap2State(); if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
     else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=true; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+    else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=true; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
     else if(name==='RSI'){ renderRsi(); }
     return;
   }
@@ -11759,6 +11823,58 @@ function openIndicatorSettings(name) {
       <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color bear</span><input type="color" id="fmtf-${d.key}-bear-color" value="${be.hex}"><input type="number" id="fmtf-${d.key}-bear-color-tr" min="0" max="100" step="1" value="${be.transparency}" style="width:48px" title="Transparency %"></div>`;
     });
     body.innerHTML = html;
+  } else if (name === 'Manipulation Leg') {
+    const ml = STATE.manipLeg;
+    const sep = snParseRgba(ml.colSep);
+    body.innerHTML = `
+      <div class="wt-set-row" style="border-bottom:none;color:var(--text-dim);font-size:11px;text-transform:uppercase">Timeframe</div>
+      <label class="wt-set-row"><span>Auto HTF (correlativo del proyecto)</span><input type="checkbox" id="ml-use-auto" ${ml.useAuto?'checked':''}></label>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">HTF manual (si Auto está apagado)</span>
+        <select id="ml-htf-manual" class="dtb-select" style="flex:1;">
+          <option value="15min" ${ml.htfManual==='15min'?'selected':''}>M15</option>
+          <option value="30min" ${ml.htfManual==='30min'?'selected':''}>M30</option>
+          <option value="1h" ${ml.htfManual==='1h'?'selected':''}>H1</option>
+          <option value="4h" ${ml.htfManual==='4h'?'selected':''}>H4</option>
+          <option value="1day" ${ml.htfManual==='1day'?'selected':''}>D1</option>
+        </select>
+      </div>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Visual</div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Historial (velas HTF selladas)</span><input type="number" id="ml-max-hist" min="1" max="100" step="1" value="${ml.maxHist}" style="width:56px"></div>
+      <label class="wt-set-row"><span>Dividir en fases M / D (PO3)</span><input type="checkbox" id="ml-show-phases" ${ml.showPhases?'checked':''}></label>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color Manipulación (M) · bull</span><input type="color" id="ml-col-bull" value="${ml.colBull}"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color Manipulación (M) · bear</span><input type="color" id="ml-col-bear" value="${ml.colBear}"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color Distribución (D) · bull</span><input type="color" id="ml-col-bull-d" value="${ml.colBullD}"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color Distribución (D) · bear</span><input type="color" id="ml-col-bear-d" value="${ml.colBearD}"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color Doji / sin dirección</span><input type="color" id="ml-col-doji" value="${ml.colDoji}"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Transparencia Manipulación (M) %</span><input type="number" id="ml-alpha-m" min="0" max="100" step="1" value="${ml.alphaM}" style="width:56px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Transparencia Distribución (D) %</span><input type="number" id="ml-alpha-d" min="0" max="100" step="1" value="${ml.alphaD}" style="width:56px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Transparencia modo simple / doji %</span><input type="number" id="ml-alpha-simple" min="0" max="100" step="1" value="${ml.alphaSimple}" style="width:56px"></div>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Open HTF</div>
+      <label class="wt-set-row"><span>Mostrar línea</span><input type="checkbox" id="ml-show-open" ${ml.showOpen?'checked':''}></label>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Historial (HTF selladas hacia atrás)</span><input type="number" id="ml-open-hist-count" min="0" max="100" step="1" value="${ml.openHistCount}" style="width:56px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color</span><input type="color" id="ml-col-open" value="${ml.colOpen}"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Grosor</span><input type="number" id="ml-width-open" min="1" max="5" step="1" value="${ml.widthOpen}" style="width:56px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Estilo</span>
+        <select id="ml-style-open" class="dtb-select" style="flex:1;">
+          <option value="solid" ${ml.styleOpen==='solid'?'selected':''}>Solid</option>
+          <option value="dashed" ${ml.styleOpen==='dashed'?'selected':''}>Dashed</option>
+          <option value="dotted" ${ml.styleOpen==='dotted'?'selected':''}>Dotted</option>
+        </select>
+      </div>
+      <label class="wt-set-row"><span>Marcar bar del último cruce (fin M)</span><input type="checkbox" id="ml-show-mark" ${ml.showMark?'checked':''}></label>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Separadores HTF</div>
+      <label class="wt-set-row"><span>Mostrar</span><input type="checkbox" id="ml-show-sep" ${ml.showSep?'checked':''}></label>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color</span><input type="color" id="ml-col-sep" value="${sep.hex}"><input type="number" id="ml-col-sep-tr" min="0" max="100" step="1" value="${sep.transparency}" style="width:48px" title="Transparencia %"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Grosor</span><input type="number" id="ml-width-sep" min="1" max="4" step="1" value="${ml.widthSep}" style="width:56px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Estilo</span>
+        <select id="ml-style-sep" class="dtb-select" style="flex:1;">
+          <option value="solid" ${ml.styleSep==='solid'?'selected':''}>Solid</option>
+          <option value="dashed" ${ml.styleSep==='dashed'?'selected':''}>Dashed</option>
+          <option value="dotted" ${ml.styleSep==='dotted'?'selected':''}>Dotted</option>
+        </select>
+      </div>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Stats</div>
+      <label class="wt-set-row"><span>Mostrar tabla</span><input type="checkbox" id="ml-show-stats" ${ml.showStats?'checked':''}></label>`;
   } else if (name === 'RSI') {
     const s = getRsiSettings();
     body.innerHTML = `
@@ -12052,6 +12168,34 @@ function applyIndSettingsForm() {
     });
     saveFvgMultiTfState();
     if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate();
+  } else if (_indSettingsTarget === 'Manipulation Leg') {
+    const g = id => document.getElementById(id);
+    const ml = STATE.manipLeg;
+    ml.useAuto = g('ml-use-auto').checked;
+    ml.htfManual = g('ml-htf-manual').value;
+    ml.maxHist = Math.max(1, Math.min(100, Number(g('ml-max-hist').value)||15));
+    ml.showPhases = g('ml-show-phases').checked;
+    ml.colBull = g('ml-col-bull').value;
+    ml.colBear = g('ml-col-bear').value;
+    ml.colBullD = g('ml-col-bull-d').value;
+    ml.colBearD = g('ml-col-bear-d').value;
+    ml.colDoji = g('ml-col-doji').value;
+    ml.alphaM = Math.max(0, Math.min(100, Number(g('ml-alpha-m').value)||0));
+    ml.alphaD = Math.max(0, Math.min(100, Number(g('ml-alpha-d').value)||0));
+    ml.alphaSimple = Math.max(0, Math.min(100, Number(g('ml-alpha-simple').value)||0));
+    ml.showOpen = g('ml-show-open').checked;
+    ml.colOpen = g('ml-col-open').value;
+    ml.openHistCount = Math.max(0, Math.min(100, Number(g('ml-open-hist-count').value)||0));
+    ml.widthOpen = Math.max(1, Math.min(5, Number(g('ml-width-open').value)||2));
+    ml.styleOpen = g('ml-style-open').value;
+    ml.showMark = g('ml-show-mark').checked;
+    ml.showSep = g('ml-show-sep').checked;
+    ml.colSep = snRgba(g('ml-col-sep').value, Number(g('ml-col-sep-tr').value)||0);
+    ml.widthSep = Math.max(1, Math.min(4, Number(g('ml-width-sep').value)||1));
+    ml.styleSep = g('ml-style-sep').value;
+    ml.showStats = g('ml-show-stats').checked;
+    saveManipLegState();
+    if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate();
   } else if (_indSettingsTarget === 'RSI') {
     const g = id => document.getElementById(id);
     const obLevel = Math.max(51, Math.min(100, Number(g('rsi-ob-level').value)||70));
@@ -12093,6 +12237,7 @@ function removeIndicator(name){
     else if(name==='Fractal Model'){ STATE.fractalModel.enabled=false; saveFractalModelState(); if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
     else if(name==='Stat Map 2'){ STATE.statMap2.enabled=false; saveStatMap2State(); if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
     else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=false; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+    else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=false; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
     else if(name==='RSI'){ destroyRsiChart(); }
   }
   else if(overlays[name]){ chart.removeSeries(overlays[name]); delete overlays[name]; }
@@ -14154,6 +14299,329 @@ class FvgMultiTfCanvasPrimitive {
 }
 
 // ══════════════════════════════════════════════════════════
+//  MANIPULATION LEG ZENTINEL — port de "Manipulation Leg Zentinel" (Pine v6)
+//  Sella (retrospectivamente) cada vela HTF: final_dir = signo(close-open),
+//  manipulación = mecha contraria a final_dir. Reusa snHtfBucketKey (mismo
+//  HTF correlativo que ya usa Sniper — ver SNIPER_HTF_MAP) para el
+//  bucketing, y wtRect/wtLine/wtLabel para el dibujo (misma arquitectura
+//  canvas que FVG Multi TF). El único dibujo sin equivalente ya armado es
+//  la flecha de "fin de manipulación" -> mlTriangle, abajo.
+// ══════════════════════════════════════════════════════════
+
+// Tabla EXACTA del switch f_auto_htf() del Pine original: TF del chart ->
+// HTF correlativo. A diferencia de SNIPER_HTF_MAP (que tiene su propio
+// mapeo, con 4h->week), el Pine de Manipulation Leg no tiene caso para
+// nada por encima de "60" (1h) — cualquier TF del chart no listado cae en
+// el default "1D", tal cual el Pine (ni siquiera 4h/1day propios escapan
+// de ese fallback).
+const MANIP_LEG_HTF_MAP = {
+  '1min':  { kind:'fixed', sec:15*60 },
+  '2min':  { kind:'fixed', sec:16*60 },
+  '3min':  { kind:'fixed', sec:30*60 },
+  '5min':  { kind:'fixed', sec:60*60 },
+  '15min': { kind:'fixed', sec:240*60 },
+  '30min': { kind:'day' },
+  '1h':    { kind:'day' },
+};
+function mlAutoHtfCfg(){
+  return MANIP_LEG_HTF_MAP[STATE.timeframe] || { kind:'day' }; // fallback = el default literal del Pine
+}
+function mlManualHtfCfg(tfKey){
+  if (tfKey === '1day') return { kind:'day' };
+  return { kind:'fixed', sec: tfToSeconds(tfKey) };
+}
+
+// Recorre TODAS las velas cargadas sellando cada HTF cerrada (mismo
+// criterio snReplayCached: todo el historial, no solo lo visible) y deja
+// aparte el estado de la HTF en curso para el dibujo "live". No hace
+// falta el truco lookahead_on del Pine original: al recorrer candles[]
+// completo, el open de la HTF que recién arranca ya se conoce al
+// instante (viene de la propia vela candles[i]).
+function mlReplay(candles, cfg, maxHist){
+  const n = candles.length;
+  const htfSeconds = cfg.kind==='fixed' ? cfg.sec : (cfg.kind==='day'?86400:604800);
+  const sealed = [];
+  let bucketKey=null, startTime=null, openHtf=NaN, extUp=NaN, extDn=NaN;
+  let lastTimeAbove=null, lastTimeBelow=null, firstSide=0;
+  let totalSeen=0, totalManip=0, hitsThesis=0, noManip=0, manipPctSum=0;
+
+  function seal(lastClose){
+    if (bucketKey===null) return;
+    const finalDir = lastClose>openHtf ? 1 : lastClose<openHtf ? -1 : 0;
+    const hadManip = finalDir===1 ? lastTimeBelow!=null : finalDir===-1 ? lastTimeAbove!=null : false;
+    sealed.push({ startTime, rightTime: startTime+htfSeconds, openHtf, extUp, extDn, lastTimeAbove, lastTimeBelow, finalDir, hadManip });
+    if (sealed.length > maxHist) sealed.shift();
+    totalSeen += 1;
+    if (finalDir===0 || !hadManip) noManip += 1;
+    else {
+      totalManip += 1;
+      if (firstSide!==0 && firstSide!==finalDir) hitsThesis += 1;
+      // % del período HTF que ya transcurrió cuando terminó la última mecha
+      // de manipulación (y arrancó la fase de distribución) — a qué altura
+      // del período suele cortarse la manipulación, en promedio.
+      const manipEnd = finalDir===1 ? lastTimeBelow : lastTimeAbove;
+      manipPctSum += Math.max(0, Math.min(100, ((manipEnd - startTime) / htfSeconds) * 100));
+    }
+  }
+
+  for (let i=0;i<n;i++){
+    const c = candles[i];
+    const key = snHtfBucketKey(c.time, cfg);
+    if (bucketKey===null || key!==bucketKey){
+      if (bucketKey!==null) seal(candles[i-1].close);
+      bucketKey = key; startTime = c.time; openHtf = c.open; extUp = c.high; extDn = c.low;
+      lastTimeAbove=null; lastTimeBelow=null; firstSide=0;
+    } else {
+      if (c.high>extUp) extUp = c.high;
+      if (c.low<extDn) extDn = c.low;
+    }
+    if (c.close>openHtf){ lastTimeAbove=c.time; if(firstSide===0) firstSide=1; }
+    else if (c.close<openHtf){ lastTimeBelow=c.time; if(firstSide===0) firstSide=-1; }
+  }
+
+  const live = bucketKey===null ? null : {
+    startTime, openHtf, extUp, extDn, lastTimeAbove, lastTimeBelow, rightTime: startTime+htfSeconds,
+  };
+  const avgManipPct = totalManip>0 ? manipPctSum/totalManip : null;
+  return { sealed, live, stats:{ totalSeen, totalManip, hitsThesis, noManip, avgManipPct } };
+}
+
+let _mlReplayCache = null; // {key, result}
+function mlReplayCached(candles, cfg, maxHist){
+  const key = _candlesFingerprint(candles) + '|' + JSON.stringify(cfg) + '|' + maxHist;
+  if (_mlReplayCache && _mlReplayCache.key === key) return _mlReplayCache.result;
+  const result = mlReplay(candles, cfg, maxHist);
+  _mlReplayCache = { key, result };
+  return result;
+}
+
+// Flecha (triangulo relleno) marcando el bar donde termino la
+// manipulacion y arranco la expansion — unico primitivo de dibujo que
+// Manipulation Leg necesita y que wtRect/wtLine/wtLabel no cubren.
+function mlTriangle(svg, t, y, up, color, indName){
+  indName = indName || 'Manipulation Leg';
+  const x = chart.timeScale().timeToCoordinate(t), yy = candleSeries.priceToCoordinate(y);
+  if (x===null || yy===null) return;
+  const s = 5;
+  const pts = up ? `${x},${yy-s} ${x-s},${yy+s} ${x+s},${yy+s}` : `${x},${yy+s} ${x-s},${yy-s} ${x+s},${yy-s}`;
+  const el = document.createElementNS(WT_SVG_NS, 'polygon');
+  el.setAttribute('points', pts);
+  el.setAttribute('fill', color);
+  tagIndicatorEl(el, indName);
+  svg.appendChild(el);
+  registerIndicatorHit(indName, { kind:'rect', x1:x-s, y1:Math.min(yy-s,yy+s), x2:x+s, y2:Math.max(yy-s,yy+s), tol:3 });
+}
+const _mlTriangleReal = mlTriangle;
+mlTriangle = function(...a){ if (_wtRecordBuf) _wtRecordBuf.push([_mlTriangleReal, a]); return _mlTriangleReal(...a); };
+
+// phase: 'M' (manipulación), 'D' (distribución) o null (modo simple/doji,
+// usa el mismo color que M).
+function mlDirColor(dir, ml, phase){
+  if (dir === 1) return phase === 'D' ? ml.colBullD : ml.colBull;
+  if (dir === -1) return phase === 'D' ? ml.colBearD : ml.colBear;
+  return ml.colDoji;
+}
+
+// Dibuja una HTF sellada (o la que esta en curso, con hadManip/rightTime/
+// openEndTime propios) — misma logica de fases M/D que el Pine original.
+// Separadores verticales se dibujan aparte, en el caller, vía
+// wtLineVertical (wtLine solo soporta y1==y2, horizontal).
+function mlDrawBucket(svg, b, ml, showMarkOk){
+  if (ml.showPhases && b.finalDir !== 0) {
+    if (b.hadManip) {
+      const mEnd = b.finalDir===1 ? b.lastTimeBelow : b.lastTimeAbove;
+      const mTop = b.finalDir===1 ? b.openHtf : Math.max(b.extUp, b.openHtf);
+      const mBot = b.finalDir===1 ? Math.min(b.extDn, b.openHtf) : b.openHtf;
+      wtRect(svg, b.startTime, mEnd, mTop, mBot, snRgba(mlDirColor(b.finalDir, ml, 'M'), ml.alphaM), 1, 'none', 'Manipulation Leg');
+
+      const dTop = b.finalDir===1 ? Math.max(b.extUp, b.openHtf) : b.openHtf;
+      const dBot = b.finalDir===1 ? b.openHtf : Math.min(b.extDn, b.openHtf);
+      wtRect(svg, mEnd, b.rightTime, dTop, dBot, snRgba(mlDirColor(b.finalDir, ml, 'D'), ml.alphaD), 1, 'none', 'Manipulation Leg');
+
+      if (showMarkOk && ml.showMark) {
+        const barStep = b._barStep;
+        const markTime = mEnd + barStep;
+        const yMark = b.finalDir===1 ? Math.min(b.extDn, b.openHtf) : Math.max(b.extUp, b.openHtf);
+        mlTriangle(svg, markTime, yMark, b.finalDir===1, b.finalDir===1 ? '#00ff00' : '#ff0000', 'Manipulation Leg');
+      }
+    } else {
+      const dTop = b.finalDir===1 ? Math.max(b.extUp, b.openHtf) : b.openHtf;
+      const dBot = b.finalDir===1 ? b.openHtf : Math.min(b.extDn, b.openHtf);
+      wtRect(svg, b.startTime, b.rightTime, dTop, dBot, snRgba(mlDirColor(b.finalDir, ml, 'D'), ml.alphaD), 1, 'none', 'Manipulation Leg');
+    }
+  } else {
+    let top, bot;
+    if (b.finalDir === 1) { top = b.openHtf; bot = Math.min(b.extDn, b.openHtf); }
+    else if (b.finalDir === -1) { top = Math.max(b.extUp, b.openHtf); bot = b.openHtf; }
+    else { top = Math.max(b.extUp, b.openHtf); bot = Math.min(b.extDn, b.openHtf); }
+    wtRect(svg, b.startTime, b.rightTime, top, bot, snRgba(mlDirColor(b.finalDir, ml, null), ml.alphaSimple), 1, 'none', 'Manipulation Leg');
+  }
+}
+
+let _mlCanvasScratchSvg = null;
+let _mlCanvasDrawCache = null; // {key, calls}
+function _mlCanvasComputeCalls(candles, lastTime, barStep){
+  const ml = STATE.manipLeg;
+  const cfg = ml.useAuto ? mlAutoHtfCfg() : mlManualHtfCfg(ml.htfManual);
+  const cacheKey = _candlesFingerprint(candles) + '|' + JSON.stringify(cfg) + '|' + JSON.stringify(ml);
+  if (_mlCanvasDrawCache && _mlCanvasDrawCache.key === cacheKey) return _mlCanvasDrawCache.calls;
+  if (!_mlCanvasScratchSvg) _mlCanvasScratchSvg = document.createElementNS(WT_SVG_NS, 'svg');
+  const svg = _mlCanvasScratchSvg;
+  const hrBefore = (window._indicatorHitRegions||[]).length;
+  _wtRecordBuf = [];
+
+  const { sealed, live } = mlReplayCached(candles, cfg, ml.maxHist);
+
+  let globalLow = Infinity, globalHigh = -Infinity;
+  for (const c of candles) { if (c.low<globalLow) globalLow=c.low; if (c.high>globalHigh) globalHigh=c.high; }
+  const pad = (globalHigh - globalLow) * 0.2 || 1;
+  const sepY1 = globalLow - pad, sepY2 = globalHigh + pad;
+
+  // Líneas de Open HTF históricas: las últimas openHistCount HTF selladas
+  // (además de la línea "live" de la HTF en curso, más abajo) — a pedido
+  // del usuario, el Pine original solo dibujaba el Open de la HTF en
+  // curso (barstate.islast), nunca el de las ya cerradas.
+  const openHistSet = ml.showOpen && ml.openHistCount > 0
+    ? new Set(sealed.slice(-ml.openHistCount).map(b => b.startTime))
+    : null;
+
+  sealed.forEach(b => {
+    if (ml.showSep) {
+      wtLineVertical(svg, b.startTime, sepY1, sepY2, ml.colSep, ml.widthSep, wtStyleToDash(ml.styleSep), 'Manipulation Leg');
+    }
+    if (openHistSet && openHistSet.has(b.startTime)) {
+      wtLine(svg, b.startTime, b.rightTime, b.openHtf, ml.colOpen, ml.widthOpen, wtStyleToDash(ml.styleOpen), 'Manipulation Leg');
+    }
+    mlDrawBucket(svg, Object.assign({}, b, { _barStep: barStep }), ml, true);
+  });
+
+  if (live) {
+    if (ml.showSep) wtLineVertical(svg, live.startTime, sepY1, sepY2, ml.colSep, ml.widthSep, wtStyleToDash(ml.styleSep), 'Manipulation Leg');
+    if (ml.showOpen) wtLine(svg, live.startTime, lastTime, live.openHtf, ml.colOpen, ml.widthOpen, wtStyleToDash(ml.styleOpen), 'Manipulation Leg');
+    const curDir = candles[candles.length-1].close > live.openHtf ? 1 : candles[candles.length-1].close < live.openHtf ? -1 : 0;
+    const hadManip = curDir===1 ? live.lastTimeBelow!=null : curDir===-1 ? live.lastTimeAbove!=null : false;
+    mlDrawBucket(svg, Object.assign({}, live, { finalDir: curDir, hadManip, _barStep: barStep }), ml, false);
+  }
+
+  const calls = _wtRecordBuf;
+  _wtRecordBuf = null;
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  window._indicatorHitRegions = (window._indicatorHitRegions||[]).slice(0, hrBefore);
+  _mlCanvasDrawCache = { key: cacheKey, calls, stats: mlReplayCached(candles, cfg, ml.maxHist).stats, htfLabel: mlHtfLabel(cfg) };
+  return calls;
+}
+function mlHtfLabel(cfg){
+  if (cfg.kind==='day') return 'D1';
+  if (cfg.kind==='week') return 'W1';
+  const m = cfg.sec/60;
+  return m>=60 ? `H${m/60}` : `M${m}`;
+}
+// wtLine solo dibuja horizontal (y1==y2 son el mismo nivel) — el
+// separador vertical necesita x1==x2 con y1/y2 distintos, así que es un
+// helper propio en vez de forzar ese caso en wtLine (que ya está muy
+// usado tal cual por el resto de los indicadores).
+function wtLineVertical(svg, t, y1, y2, color, width, dash, indName){
+  indName = indName || 'Manipulation Leg';
+  const x = chart.timeScale().timeToCoordinate(t);
+  const yy1 = candleSeries.priceToCoordinate(y1), yy2 = candleSeries.priceToCoordinate(y2);
+  if (x===null || yy1===null || yy2===null) return;
+  const el = document.createElementNS(WT_SVG_NS, 'line');
+  el.setAttribute('x1', x); el.setAttribute('x2', x); el.setAttribute('y1', yy1); el.setAttribute('y2', yy2);
+  el.setAttribute('stroke', color); el.setAttribute('stroke-width', width||1);
+  if (dash) el.setAttribute('stroke-dasharray', dash);
+  tagIndicatorEl(el, indName);
+  svg.appendChild(el);
+  registerIndicatorHit(indName, { kind:'line', x1:x, x2:x, y:(yy1+yy2)/2, tol:8 });
+}
+const _wtLineVerticalReal = wtLineVertical;
+wtLineVertical = function(...a){ if (_wtRecordBuf) _wtRecordBuf.push([_wtLineVerticalReal, a]); return _wtLineVerticalReal(...a); };
+
+function mlUpdateStatsBadge(stats, htfLabel){
+  const el = document.getElementById('manip-leg-stats-badge');
+  if (!el) return;
+  if (!STATE.manipLeg.showStats || !stats) { el.style.display = 'none'; return; }
+  const manipRate = stats.totalSeen>0 ? ((stats.totalManip/stats.totalSeen)*100).toFixed(1) : null;
+  const thesisHit = stats.totalManip>0 ? (stats.hitsThesis/stats.totalManip)*100 : null;
+  const hrColor = thesisHit===null ? 'inherit' : thesisHit>=60 ? '#26a69a' : thesisHit>=50 ? '#e8a33d' : '#ef5350';
+  el.innerHTML = `
+    <div class="wt-row">HTF: ${htfLabel}</div>
+    <div class="wt-row">HTF vistas: ${stats.totalSeen}</div>
+    <div class="wt-row">Con manip: ${stats.totalManip}${manipRate===null?'':` (${manipRate}%)`}</div>
+    <div class="wt-row">One-sided: ${stats.noManip}</div>
+    <div class="wt-row">Aciertos tesis: ${stats.hitsThesis}</div>
+    <div class="wt-row" style="color:${hrColor}">Tesis: ${thesisHit===null?'—':thesisHit.toFixed(1)+'%'}</div>
+    <div class="wt-row">Fin manip (prom.): ${stats.avgManipPct===null?'—':stats.avgManipPct.toFixed(1)+'% del período'}</div>`;
+  el.style.display = 'flex';
+  const priceScaleW = chart.priceScale('right').width() || 0;
+  el.style.top = '8px'; el.style.right = (priceScaleW + 8) + 'px';
+}
+function paintManipLegCanvas(ctx){
+  document.getElementById('manip-leg-stats-badge').style.display = 'none';
+  if (!STATE.manipLeg.enabled || isIndicatorHidden('Manipulation Leg')) return;
+  const candles = window._lastCandles || [];
+  if (candles.length < 5) return;
+  const lastTime = candles[candles.length-1].time;
+  if (chart.timeScale().timeToCoordinate(lastTime) === null) return;
+  const barStep = candles[1].time - candles[0].time;
+  const calls = _mlCanvasComputeCalls(candles, lastTime, barStep);
+  mlUpdateStatsBadge(_mlCanvasDrawCache.stats, _mlCanvasDrawCache.htfLabel);
+  window._indicatorHitRegions = (window._indicatorHitRegions||[]).filter(r=>r.name!=='Manipulation Leg');
+  calls.forEach(([fn, args]) => {
+    if (fn === _wtRectReal) {
+      const [, t1, t2, top, bottom, fill, opacity, stroke] = args;
+      const x1 = chart.timeScale().timeToCoordinate(t1), x2 = chart.timeScale().timeToCoordinate(t2);
+      const y1 = candleSeries.priceToCoordinate(top), y2 = candleSeries.priceToCoordinate(bottom);
+      if (x1==null||x2==null||y1==null||y2==null) return;
+      const rx=Math.min(x1,x2), ry=Math.min(y1,y2), rw=Math.max(1,Math.abs(x2-x1)), rh=Math.max(1,Math.abs(y2-y1));
+      ctx.save(); ctx.globalAlpha = opacity ?? 1; ctx.fillStyle = fill; ctx.fillRect(rx,ry,rw,rh); ctx.restore();
+      registerIndicatorHit('Manipulation Leg', {kind:'rect', x1:rx, y1:ry, x2:rx+rw, y2:ry+rh, tol:3});
+    } else if (fn === _wtLineReal) {
+      const [, t1, t2, y, color, width, dash] = args;
+      const x1 = chart.timeScale().timeToCoordinate(t1), x2 = chart.timeScale().timeToCoordinate(t2);
+      const yy = candleSeries.priceToCoordinate(y);
+      if (x1==null||x2==null||yy==null) return;
+      ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width||1;
+      ctx.setLineDash(dash ? String(dash).split(',').map(Number) : []);
+      ctx.beginPath(); ctx.moveTo(x1,yy); ctx.lineTo(x2,yy); ctx.stroke(); ctx.restore();
+      registerIndicatorHit('Manipulation Leg', {kind:'line', x1, x2, y:yy, tol:8});
+    } else if (fn === _wtLineVerticalReal) {
+      const [, t, y1, y2, color, width, dash] = args;
+      const x = chart.timeScale().timeToCoordinate(t);
+      const yy1 = candleSeries.priceToCoordinate(y1), yy2 = candleSeries.priceToCoordinate(y2);
+      if (x==null||yy1==null||yy2==null) return;
+      ctx.save(); ctx.strokeStyle = color; ctx.lineWidth = width||1;
+      ctx.setLineDash(dash ? String(dash).split(',').map(Number) : []);
+      ctx.beginPath(); ctx.moveTo(x,yy1); ctx.lineTo(x,yy2); ctx.stroke(); ctx.restore();
+      registerIndicatorHit('Manipulation Leg', {kind:'line', x1:x, x2:x, y:(yy1+yy2)/2, tol:8});
+    } else if (fn === _mlTriangleReal) {
+      const [, t, y, up, color] = args;
+      const x = chart.timeScale().timeToCoordinate(t), yy = candleSeries.priceToCoordinate(y);
+      if (x==null||yy==null) return;
+      const s = 5;
+      ctx.save(); ctx.fillStyle = color; ctx.beginPath();
+      if (up) { ctx.moveTo(x,yy-s); ctx.lineTo(x-s,yy+s); ctx.lineTo(x+s,yy+s); }
+      else { ctx.moveTo(x,yy+s); ctx.lineTo(x-s,yy-s); ctx.lineTo(x+s,yy-s); }
+      ctx.closePath(); ctx.fill(); ctx.restore();
+      registerIndicatorHit('Manipulation Leg', {kind:'rect', x1:x-s, y1:yy-s, x2:x+s, y2:yy+s, tol:3});
+    }
+  });
+}
+class ManipLegCanvasPrimitive {
+  attached(param) { window._manipLegCanvasRequestUpdate = () => param.requestUpdate(); }
+  detached() { if (window._manipLegCanvasRequestUpdate) delete window._manipLegCanvasRequestUpdate; }
+  updateAllViews() {}
+  paneViews() {
+    return [{
+      zOrder: () => 'top',
+      renderer: () => ({
+        draw: (target) => { target.useMediaCoordinateSpace(({ context: ctx }) => paintManipLegCanvas(ctx)); },
+        drawBackground: () => {},
+      }),
+    }];
+  }
+}
+
+// ══════════════════════════════════════════════════════════
 //  SWEEPS — port de la parte "Sweeps en TF actual" de
 //  "SweepS Fractales HTF + Actual" (Pine v6). Solo ese bloque: sin el
 //  sweep HTF (eso ya lo cubre Sniper) y sin la máquina de estados `var`
@@ -15781,6 +16249,14 @@ function applyChartSettings(){
     wtBiasBadge.style.setProperty('--wt-bias-bg', dark ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)');
     wtBiasBadge.style.setProperty('--wt-bias-border', dark ? 'rgba(0,0,0,0.15)' : 'rgba(255,255,255,0.15)');
   }
+  // Misma lógica de "cristal" para la tabla de stats de Manipulation Leg.
+  const mlStatsBadge = document.getElementById('manip-leg-stats-badge');
+  if (mlStatsBadge) {
+    const dark = textColorIsDark(cs.textColor);
+    mlStatsBadge.style.setProperty('--wt-bias-color', cs.textColor);
+    mlStatsBadge.style.setProperty('--wt-bias-bg', dark ? 'rgba(0,0,0,0.06)' : 'rgba(255,255,255,0.08)');
+    mlStatsBadge.style.setProperty('--wt-bias-border', dark ? 'rgba(0,0,0,0.15)' : 'rgba(255,255,255,0.15)');
+  }
   // El reloj de la barra de abajo antes seguía cs.textColor (mismo color
   // que precio/horario DENTRO del chart) — pero ese color se elige para
   // contrastar con el fondo del CHART (cs.bgColor, fijo, no sigue el tema
@@ -15849,6 +16325,7 @@ function captureWorkspace(){
     fractalModel: JSON.parse(JSON.stringify(STATE.fractalModel)),
     statMap2: JSON.parse(JSON.stringify(STATE.statMap2)),
     fvgMultiTf: JSON.parse(JSON.stringify(STATE.fvgMultiTf)),
+    manipLeg: JSON.parse(JSON.stringify(STATE.manipLeg)),
     toolDefaults: { ...toolDefaults },
     // Dibujos manuales (trendlines, fibs, rects, herramienta de posición...)
     // tal cual quedan en pantalla, con sus horarios/precios crudos — igual
@@ -15959,7 +16436,7 @@ function captureAppState(){
   return JSON.parse(JSON.stringify({
     chartSettings: STATE.chartSettings, indicators: STATE.indicators, indicatorStyles: STATE.indicatorStyles,
     watchtower: STATE.watchtower, sniper: STATE.sniper, sweeps: STATE.sweeps,
-    fractalModel: STATE.fractalModel, statMap2: STATE.statMap2, fvgMultiTf: STATE.fvgMultiTf, toolDefaults: toolDefaults,
+    fractalModel: STATE.fractalModel, statMap2: STATE.statMap2, fvgMultiTf: STATE.fvgMultiTf, manipLeg: STATE.manipLeg, toolDefaults: toolDefaults,
   }));
 }
 // Mitad "Theme" de restoreAppState — también la usa applyPreset solo,
@@ -15981,12 +16458,14 @@ function restoreIndicatorsAndTools(s){
   STATE.fractalModel = Object.assign({}, FRACTAL_MODEL_DEFAULTS, JSON.parse(JSON.stringify(s.fractalModel || {})));
   STATE.statMap2 = Object.assign({}, STAT_MAP_2_DEFAULTS, JSON.parse(JSON.stringify(s.statMap2 || {})));
   STATE.fvgMultiTf = Object.assign({}, FVG_MULTI_TF_DEFAULTS, JSON.parse(JSON.stringify(s.fvgMultiTf || {})));
+  STATE.manipLeg = Object.assign({}, MANIP_LEG_DEFAULTS, JSON.parse(JSON.stringify(s.manipLeg || {})));
   STATE.indicators = [...(s.indicators || [])];
   STATE.sniper.enabled = STATE.indicators.includes('Sniper');
   STATE.sweeps.enabled = STATE.indicators.includes('Sweeps');
   STATE.fractalModel.enabled = STATE.indicators.includes('Fractal Model');
   STATE.statMap2.enabled = STATE.indicators.includes('Stat Map 2');
   STATE.fvgMultiTf.enabled = STATE.indicators.includes('FVG Multi TF');
+  STATE.manipLeg.enabled = STATE.indicators.includes('Manipulation Leg');
   STATE.watchtowerCanvas.enabled = STATE.indicators.includes('Watchtower 2.0');
   if (s.toolDefaults) Object.assign(toolDefaults, s.toolDefaults);
 
@@ -16009,6 +16488,7 @@ function restoreIndicatorsAndTools(s){
   if (window._sweepsCanvasRequestUpdate) window._sweepsCanvasRequestUpdate();
   if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate();
   if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate();
+  if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate();
 }
 // Compone las dos mitades de arriba — mismo resultado neto que antes del
 // split, así el Undo (único que usa esta función) no cambia de
@@ -16732,6 +17212,7 @@ function createMainSeries(){
   candleSeries.attachPrimitive(new SweepsCanvasPrimitive());
   candleSeries.attachPrimitive(new FractalModelCanvasPrimitive());
   candleSeries.attachPrimitive(new FvgMultiTfCanvasPrimitive());
+  candleSeries.attachPrimitive(new ManipLegCanvasPrimitive());
   applyMainSeriesColors();
 }
 
