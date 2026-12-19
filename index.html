@@ -10471,10 +10471,45 @@ function fetchBrokerSymbols(){
   // ticker/price (no exchangeInfo): mismo listado de símbolos activos, pero
   // ~150KB en vez de ~18MB — exchangeInfo trae reglas/filtros de cada
   // símbolo que acá no usamos para nada, solo hace falta el nombre.
+  // Hyperliquid: el universo del dex principal (BTC, ETH, SOL…) más los
+  // perps de dexes de terceros (HIP-3 — trade.xyz, Felix, etc.), donde
+  // viven cosas como el Nasdaq (xyz:XYZ100). perpDexs() lista esos dexes
+  // (el índice 0 es el canónico, sin nombre — ya viene cubierto por el
+  // meta principal); se pide el universo de cada uno aparte y se arma el
+  // símbolo como "dex:COIN", el mismo formato que espera candleSnapshot.
+  // Binance/Bybit: spot y futuros/linear son mercados separados, cada uno
+  // con símbolos que no están en el otro (ver fetchOhlcvBinance/Bybit) —
+  // se pide la lista de los dos y se unifica (Set, porque los pares más
+  // comunes como BTCUSDT sí existen en ambos) para que el buscador cubra
+  // todo lo que la app ya sabe pedir, no solo spot.
   const req = src === 'binance'
-    ? fetch(`${BINANCE_URL}/api/v3/ticker/price`).then(r=>r.json()).then(j => (Array.isArray(j)?j:[]).map(s=>s.symbol))
+    ? Promise.all([
+        fetch(`${BINANCE_URL}/api/v3/ticker/price`).then(r=>r.json()).then(j => Array.isArray(j)?j:[]).catch(()=>[]),
+        fetch(`${BINANCE_FAPI_URL}/fapi/v1/ticker/price`).then(r=>r.json()).then(j => Array.isArray(j)?j:[]).catch(()=>[])
+      ]).then(([spot, futures]) => [...new Set([...spot, ...futures].map(s=>s.symbol))])
     : src === 'bybit'
-    ? fetch(`${BYBIT_URL}/v5/market/instruments-info?category=spot`).then(r=>r.json()).then(j => ((j.result&&j.result.list)||[]).map(s=>s.symbol))
+    ? Promise.all([
+        fetch(`${BYBIT_URL}/v5/market/instruments-info?category=spot`).then(r=>r.json()).then(j => (j.result&&j.result.list)||[]).catch(()=>[]),
+        fetch(`${BYBIT_URL}/v5/market/instruments-info?category=linear&limit=1000`).then(r=>r.json()).then(j => (j.result&&j.result.list)||[]).catch(()=>[])
+      ]).then(([spot, linear]) => [...new Set([...spot, ...linear].map(s=>s.symbol))])
+    : src === 'hyperliquid'
+    ? Promise.all([
+        fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"type":"meta"}' }).then(r=>r.json()).catch(()=>({universe:[]})),
+        fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"type":"perpDexs"}' }).then(r=>r.json()).catch(()=>[])
+      ]).then(async ([mainMeta, dexs]) => {
+        const names = (mainMeta.universe || []).map(u => u.name);
+        const builderDexs = (Array.isArray(dexs) ? dexs : []).filter(d => d && d.name);
+        const dexMetas = await Promise.all(builderDexs.map(d =>
+          fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ type:'meta', dex:d.name }) })
+            .then(r=>r.json()).catch(()=>({universe:[]}))
+        ));
+        // El meta de un dex de terceros ya devuelve el nombre prefijado
+        // ("xyz:XYZ100"), a diferencia del meta principal (solo "BTC") —
+        // verificado contra la API real, no hay que volver a anteponer el
+        // nombre del dex.
+        dexMetas.forEach(m => (m.universe || []).forEach(u => names.push(u.name)));
+        return names;
+      })
     : fetch(`${BRIDGE_URL}/symbols`).then(r=>r.json());
   _brokerSymbolsFetching = req.then(list => {
     _brokerSymbolsCache = Array.isArray(list) ? list : [];
@@ -16395,6 +16430,7 @@ const BRIDGE_URL = 'http://localhost:8787';
 // recibe siempre la misma forma {serverTime, bars:[{time,open,high,low,close,volume}]}
 // que ya devuelve el bridge MT5 — así no hay que tocar nada más.
 const BINANCE_URL = 'https://api.binance.com';
+const BINANCE_FAPI_URL = 'https://fapi.binance.com'; // futuros USDⓈ-M — símbolos que no existen en spot
 const BINANCE_TF_MAP = {
   '1min':'1m', '3min':'3m', '5min':'5m', '15min':'15m', '30min':'30m',
   '1h':'1h', '2h':'2h', '4h':'4h', '6h':'6h', '8h':'8h', '12h':'12h',
@@ -16454,8 +16490,21 @@ async function fetchOhlcvBinance(symbol, interval, bars, before){
   // por el usuario comparando MT5 vs Binance para el mismo BTC).
   if (before) url += `&endTime=${Math.floor((before - NY_OFFSET_SECONDS)*1000)}`;
   const res = await fetch(url);
-  const rows = await res.json();
-  if (!Array.isArray(rows)) throw new Error((rows && rows.msg) || 'Error de Binance');
+  let rows = await res.json();
+  // Spot (api.binance.com) y futuros USDⓈ-M (fapi.binance.com) son dos
+  // mercados separados con su propia lista de símbolos — hay instrumentos
+  // que solo cotizan en uno de los dos (p.ej. casi todo lo apalancado
+  // nuevo sale primero o únicamente en futuros). Si el símbolo no existe
+  // en spot (Binance devuelve {code,msg} en vez de un array), probar
+  // futuros antes de rendirse — mismo formato de respuesta en ambos, así
+  // que el parseo de abajo no necesita distinguirlos.
+  if (!Array.isArray(rows)) {
+    let fUrl = `${BINANCE_FAPI_URL}/fapi/v1/klines?symbol=${encodeURIComponent(symbol)}&interval=${binInt}&limit=${Math.min(Math.max(1,bars||500),1000)}`;
+    if (before) fUrl += `&endTime=${Math.floor((before - NY_OFFSET_SECONDS)*1000)}`;
+    const fRes = await fetch(fUrl);
+    rows = await fRes.json();
+    if (!Array.isArray(rows)) throw new Error((rows && rows.msg) || 'Error de Binance');
+  }
   const outBars = rows.map(r => ({
     time: utcMsToNyFakeEpochSeconds(r[0]),
     open:+r[1], high:+r[2], low:+r[3], close:+r[4], volume:+r[5]
@@ -16488,7 +16537,12 @@ const HL_TF_MS = {
 };
 // Hyperliquid usa solo el nombre del coin sin sufijo (BTC, ETH, SOL…).
 // Normaliza símbolos típicos de CEX: BTCUSDT → BTC, ETH-PERP → ETH.
+// Excepción: un perp de un dex de terceros (HIP-3, ver fetchBrokerSymbols)
+// ya viene como "dex:COIN" (p.ej. "xyz:XYZ100") — ESE formato hay que
+// mandarlo tal cual a la API (case-sensitive, el nombre del dex va en
+// minúscula), no pasarlo por el uppercase/strip de arriba.
 function hlCoin(symbol){
+  if (symbol.includes(':')) return symbol;
   return symbol.replace(/[-_]?(USDT|BUSD|USDC|USD|PERP)$/i,'').toUpperCase();
 }
 async function fetchOhlcvHyperliquid(symbol, interval, bars, before){
@@ -16557,13 +16611,22 @@ function updateApiBadge(badgeEl, source){
 async function fetchOhlcvBybit(symbol, interval, bars, before){
   const bbInt = BYBIT_TF_MAP[interval];
   if (!bbInt) throw new Error('Timeframe no soportado en Bybit: '+interval);
-  let url = `${BYBIT_URL}/v5/market/kline?category=spot&symbol=${encodeURIComponent(symbol)}&interval=${bbInt}&limit=${Math.min(Math.max(1,bars||500),1000)}`;
-  // Mismo motivo que fetchOhlcvBinance: `before` viene en epoch "NY
-  // disfrazada de UTC", hay que deshacer el corrimiento antes de usarlo
-  // como `end` (que Bybit sí espera en UTC real).
-  if (before) url += `&end=${Math.floor((before - NY_OFFSET_SECONDS)*1000)}`;
-  const res = await fetch(url);
-  const json = await res.json();
+  function buildUrl(category){
+    let u = `${BYBIT_URL}/v5/market/kline?category=${category}&symbol=${encodeURIComponent(symbol)}&interval=${bbInt}&limit=${Math.min(Math.max(1,bars||500),1000)}`;
+    // Mismo motivo que fetchOhlcvBinance: `before` viene en epoch "NY
+    // disfrazada de UTC", hay que deshacer el corrimiento antes de usarlo
+    // como `end` (que Bybit sí espera en UTC real).
+    if (before) u += `&end=${Math.floor((before - NY_OFFSET_SECONDS)*1000)}`;
+    return u;
+  }
+  let json = await fetch(buildUrl('spot')).then(r => r.json());
+  // spot y linear (perpetuos USDT/USDC) son categorías separadas en Bybit
+  // con su propio universo de símbolos — lo mismo que Binance spot/futuros
+  // (ver fetchOhlcvBinance). Si el símbolo no existe en spot, probar linear
+  // antes de rendirse.
+  if (json.retCode !== 0 || !json.result || !Array.isArray(json.result.list)) {
+    json = await fetch(buildUrl('linear')).then(r => r.json());
+  }
   if (json.retCode !== 0 || !json.result || !Array.isArray(json.result.list)) throw new Error((json && json.retMsg) || 'Error de Bybit');
   // Bybit devuelve la lista del más nuevo al más viejo — al revés de lo que
   // espera el resto del código (más viejo primero, como ya vienen MT5/Binance).
