@@ -5557,6 +5557,28 @@ function savePresetsState(){ lsSet('td_presets', JSON.stringify(STATE.presets));
 function saveWorkspacesState(){ lsSet('td_workspaces', JSON.stringify(STATE.workspaces)); }
 
 let chart, candleSeries, volumeSeries, futureAxisSeries, futureAnchorSeries;
+// Rango de precio fijado a mano por el zoom vertical con la rueda sobre el
+// eje de precio (ver el wheel listener en initChart) — null = autoescala
+// normal a partir de los datos. candleSeries y los overlays de indicadores
+// (EMA/SMA/VWAP...) lo consultan vía _mainAutoscaleInfoProvider para que
+// TODOS respeten el mismo rango manual a la vez — si solo candleSeries lo
+// respetara, un indicador con su propio rango (autoescala normal, sin
+// opt-out) seguiría "empujando" el eje y el zoom no se sentiría libre. Los
+// dibujos del usuario y las series fantasma del eje de tiempo ya estaban
+// afuera de la autoescala de antes (autoscaleInfoProvider: () => null), no
+// hace falta tocarlos.
+let _manualPriceRange = null;
+// IMPORTANTE: devolver null acá (a diferencia de los series "opt-out" como
+// mkLvl/mkLine de arriba) NO significa "autoescala normal" — significa "esta
+// serie no aporta nada a la autoescala", lo mismo que un opt-out real. La
+// librería pasa como argumento su propio cálculo por defecto (`original`,
+// una función) para los casos — como este — en que a veces se quiere
+// customizar y a veces no: delegarle a original() es lo que preserva el
+// comportamiento normal cuando no hay zoom manual activo.
+function _mainAutoscaleInfoProvider(original){
+  if (_manualPriceRange) return { priceRange: _manualPriceRange };
+  return original ? original() : null;
+}
 const overlays = {};
 // Ancho mínimo fijo para la escala de precio de AMBOS charts (el principal
 // y el subpanel del RSI) — probado a mano: rightPriceScale.minimumWidth
@@ -9005,11 +9027,21 @@ function initChart() {
   // igual que arrastrarlo con click (pedido del usuario: scroll ahí hacía
   // zoom horizontal de tiempo, el mismo que en cualquier otra parte del
   // chart, lo cual no tenía sentido estando parado justo en el eje de
-  // precio). Como la librería no expone un rango de precio manipulable
-  // directamente, lo logramos corriendo scaleMargins (mismo mecanismo que
-  // ya usa Settings para separar las velas del borde superior/inferior):
-  // scroll hacia arriba achica los márgenes (las velas ocupan más alto =
-  // zoom in), hacia abajo los agranda (zoom out).
+  // precio).
+  //
+  // Primera versión de esto corría scaleMargins (la misma % que usa
+  // Settings para separar las velas del borde superior/inferior) — pero
+  // eso solo cambia cuánto espacio en blanco se reserva alrededor de un
+  // rango de precio que, por dentro, seguía siendo el fijado por la
+  // autoescala al momento de empezar el gesto: NUNCA cambiaba el ANCHO de
+  // ese rango. Y como un margen no puede ser negativo ni pasar de la mitad
+  // del alto del panel, el truco tenía un techo estructural (0.45, cerca
+  // del 0.5 máximo posible) — "scroll limitado, no infinito", reportado por
+  // el usuario. El fix real es mover el RANGO DE PRECIO en sí (igual que
+  // arrastrar el eje a mano en TV) vía autoscaleInfoProvider
+  // (_manualPriceRange/_mainAutoscaleInfoProvider, ver su declaración):
+  // multiplicativo sobre el ancho del rango, sin ningún piso/techo — nunca
+  // se traba, se puede seguir haciendo zoom in/out indefinidamente.
   //
   // NO alcanza con preventDefault: la librería tiene SU PROPIO listener de
   // 'wheel' atado directo al canvas del eje (un descendiente de container),
@@ -9047,16 +9079,36 @@ function initChart() {
     if (localX < boundary) return; // scroll fuera del eje de precio: comportamiento normal
     e.preventDefault();
     e.stopPropagation(); // corta acá: nunca llega al listener nativo de la librería
-    const ps = chart.priceScale('right');
-    const cur = ps.options().scaleMargins || { top:0.1, bottom:0.1 };
-    const step = e.deltaY < 0 ? -0.01 : 0.01;
-    const top = Math.min(0.45, Math.max(0.01, cur.top + step));
-    const bottom = Math.min(0.45, Math.max(0.01, cur.bottom + step));
-    // autoScale:false — si no, un tick de precio en vivo llegando a mitad
-    // del gesto reacomoda el rango por su cuenta, igual que ya hace la
-    // librería sola cuando el usuario arrastra el eje a mano (ver
-    // refreshChart, que lo reactiva después de un refresh).
-    ps.applyOptions({ scaleMargins: { top, bottom }, autoScale: false });
+    const contRect = container.getBoundingClientRect();
+    // Arranca desde lo que YA se ve ahora mismo (lo que haya calculado la
+    // autoescala hasta este punto), así el primer tick del gesto no "salta"
+    // a otro encuadre — recién a partir de acá el rango queda fijo a mano.
+    if (!_manualPriceRange) {
+      const topPrice = candleSeries.coordinateToPrice(0);
+      const botPrice = candleSeries.coordinateToPrice(container.clientHeight);
+      if (topPrice == null || botPrice == null) return;
+      _manualPriceRange = { minValue: Math.min(topPrice, botPrice), maxValue: Math.max(topPrice, botPrice) };
+    }
+    // Zoom centrado en el precio bajo el cursor (como en TV), no en el
+    // medio del rango — así el nivel que estás mirando se queda quieto.
+    const localY = e.clientY - contRect.top;
+    const cursorPrice = candleSeries.coordinateToPrice(localY);
+    const { minValue, maxValue } = _manualPriceRange;
+    const anchor = cursorPrice != null ? cursorPrice : (minValue + maxValue) / 2;
+    const factor = e.deltaY < 0 ? 0.92 : 1 / 0.92; // scroll "arriba" = zoom in (achica el rango)
+    const newMin = anchor - (anchor - minValue) * factor;
+    const newMax = anchor + (maxValue - anchor) * factor;
+    if (!(newMax > newMin)) return; // guarda de sanidad, no debería pasar nunca
+    _manualPriceRange = { minValue: newMin, maxValue: newMax };
+    // autoscaleInfoProvider solo se consulta con autoScale:true — si el
+    // usuario había arrastrado el eje a mano antes (gesto nativo de la
+    // librería, que apaga autoScale solo), sin esto el wheel-zoom quedaba
+    // sin efecto visible aunque _manualPriceRange sí se actualizara.
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    // Reaplicar el MISMO provider es lo que fuerza a la librería a
+    // reconsultarlo ya mismo (si no, el cambio de _manualPriceRange recién
+    // se vería en el próximo repaint que ocurra por otro motivo).
+    candleSeries.applyOptions({ autoscaleInfoProvider: _mainAutoscaleInfoProvider });
     _wtStartLoop();
     clearTimeout(_wtWheelTimer);
     _wtWheelTimer = setTimeout(() => { _wtWheelTimer = null; if (!_wtMouseDown) _wtStopLoop(); }, 150);
@@ -11415,7 +11467,12 @@ function addIndicatorSeries(name) {
   const calcData=def.calc(rawData);
   const style=getIndicatorStyle(name, def);
   const series=chart.addLineSeries({color:style.color,lineWidth:style.lineWidth,priceLineVisible:false,lastValueVisible:true,visible:!isIndicatorHidden(name),
-    priceFormat:autoPriceFormatFor(rawData[rawData.length-1].close)}); // mismo formato que el resto del eje, ver applyAutoPriceFormat
+    priceFormat:autoPriceFormatFor(rawData[rawData.length-1].close), // mismo formato que el resto del eje, ver applyAutoPriceFormat
+    // Mismo motivo que candleSeries (ver _mainAutoscaleInfoProvider): sin
+    // esto, un indicador (EMA/SMA/VWAP...) seguiría autoescalando por su
+    // cuenta mientras el usuario hace zoom vertical manual, "empujando" el
+    // eje de precio de vuelta hacia su propio rango natural.
+    autoscaleInfoProvider:_mainAutoscaleInfoProvider});
   series.setData(calcData); overlays[name]=series;
 }
 
@@ -17241,10 +17298,10 @@ function mainSeriesData(candles){
 function createMainSeries(){
   if (candleSeries) { try { chart.removeSeries(candleSeries); } catch(e){} }
   const t = STATE.chartType || 'candles';
-  if (t === 'line')      candleSeries = chart.addLineSeries({ lineWidth: 2 });
-  else if (t === 'area') candleSeries = chart.addAreaSeries({ lineWidth: 2 });
-  else if (t === 'bars') candleSeries = chart.addBarSeries({ thinBars: false });
-  else                   candleSeries = chart.addCandlestickSeries({}); // candles | hollow | heikin
+  if (t === 'line')      candleSeries = chart.addLineSeries({ lineWidth: 2, autoscaleInfoProvider: _mainAutoscaleInfoProvider });
+  else if (t === 'area') candleSeries = chart.addAreaSeries({ lineWidth: 2, autoscaleInfoProvider: _mainAutoscaleInfoProvider });
+  else if (t === 'bars') candleSeries = chart.addBarSeries({ thinBars: false, autoscaleInfoProvider: _mainAutoscaleInfoProvider });
+  else                   candleSeries = chart.addCandlestickSeries({ autoscaleInfoProvider: _mainAutoscaleInfoProvider }); // candles | hollow | heikin
   candleSeries.attachPrimitive(new ZentinelBehindDrawingsPrimitive());
   candleSeries.attachPrimitive(new WatchtowerCanvasPrimitive());
   candleSeries.attachPrimitive(new StatMap2CanvasPrimitive());
@@ -18537,6 +18594,10 @@ function refreshChart(){
     return;
   }
   btn.classList.add('spinning');
+  // Suelta el zoom vertical manual (ver _manualPriceRange/_mainAutoscaleInfoProvider):
+  // sin esto, un Refresh después de haber zoomeado con la rueda se quedaba
+  // con el rango de precio viejo en vez de volver a acomodarse a los datos.
+  _manualPriceRange = null;
   chart.priceScale('right').applyOptions({ autoScale: true });
   // Antes esto traía un rightOffset:15 fijo, pisando siempre el margen
   // derecho configurado en Chart Settings (cs-margin-right) — con el
@@ -18700,12 +18761,13 @@ async function loadChart(symbol, timeframe, _isUppercaseRetry) {
     // resolución interna vieja y las velas se ven apretadas en una esquina.
     const _cc = document.getElementById('chart-container');
     chart.applyOptions({ width:_cc.clientWidth, height:_cc.clientHeight });
-    // Arrastrar el eje de precio (zoom vertical manual) apaga el autoScale
-    // de ese priceScale — comportamiento propio de la librería, no algo que
-    // seteemos nosotros. Como refreshChart() reutiliza el mismo chart (no
-    // lo recrea), esa desactivación quedaba pegada para siempre: sin esto
-    // un refresh después de tocar el zoom vertical dejaba el rango de
-    // precio viejo en vez de reacomodarse a los datos nuevos.
+    // Arrastrar el eje de precio (zoom vertical manual, con click o con la
+    // rueda — ver _manualPriceRange/_mainAutoscaleInfoProvider) deja fijo el
+    // rango de precio. Como loadChart()/refreshChart() reutilizan el mismo
+    // chart (no lo recrean), eso quedaba pegado para siempre sin este reset:
+    // cambiar de símbolo/TF dejaba el rango de precio del símbolo ANTERIOR
+    // en vez de reacomodarse a los datos nuevos.
+    _manualPriceRange = null;
     chart.priceScale('right').applyOptions({ autoScale: true });
     renderSeries(timeframe);
     chart.timeScale().applyOptions({ rightOffset: STATE.chartSettings.marginRightBars ?? CHART_SETTINGS_DEFAULTS.marginRightBars, barSpacing: 8 });
