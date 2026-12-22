@@ -9124,6 +9124,7 @@ function initDrawingLayer() {
   // del doble ya disparó su propio mousedown y agregó un punto).
   let pathPending = null;
   let _lastPathClickTime = 0;
+  let _lastPathClickXY = { x: -1000, y: -1000 };
   function finishPathDrawing() {
     if (!pathPending) return;
     const pts = pathPending.points;
@@ -9900,12 +9901,21 @@ function initDrawingLayer() {
     }
 
     // Path: cada clic agrega un punto más (sin arrastrar) — doble clic
-    // (dos mousedown seguidos en menos de 400ms, ver _lastPathClickTime) o
-    // Escape (ver keydown) cierran el dibujo con los puntos acumulados.
+    // (dos mousedown seguidos en menos de 400ms Y casi en el mismo punto
+    // de pantalla, ver _lastPathClickTime/_lastPathClickXY) o Escape (ver
+    // keydown) cierran el dibujo con los puntos acumulados. Solo chequear
+    // el tiempo (como era antes) hacía que dos clics normales puestos en
+    // puntos DISTINTOS pero rápido (zigzag hecho con soltura) se
+    // confundieran con el doble clic de cierre — el dibujo terminaba con
+    // 1 punto (ni se veía: finishPathDrawing descarta <2 puntos) o con
+    // 2-3 como mucho. Exigir además que el clic caiga cerca en pantalla
+    // del anterior es lo que distingue "otro punto más" de "cerrar acá".
     if (tool === 'path') {
       const now = Date.now();
-      const isDbl = pathPending && (now - _lastPathClickTime) < 400;
+      const isDbl = pathPending && (now - _lastPathClickTime) < 400 &&
+        Math.hypot(x - _lastPathClickXY.x, y - _lastPathClickXY.y) < 6;
       _lastPathClickTime = now;
+      _lastPathClickXY = { x, y };
       if (!pathPending) {
         pathPending = { points: [{ price, time }] };
       } else if (isDbl) {
