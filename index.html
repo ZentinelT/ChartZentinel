@@ -9114,6 +9114,29 @@ function initChart() {
     _wtWheelTimer = setTimeout(() => { _wtWheelTimer = null; if (!_wtMouseDown) _wtStopLoop(); }, 150);
   }, { capture:true, passive:false });
 
+  // Doble clic sobre el eje de precio = reset a autoescala, como ya hacía
+  // la librería sola (gesto nativo, ajeno a este código) ANTES de que el
+  // zoom vertical con la rueda de arriba empezara a fijar un rango manual
+  // (_manualPriceRange): una vez fijado, ese rango queda pegado para
+  // siempre (a propósito, es lo que permite zoomear sin que un tick de
+  // precio en vivo lo reacomode a mitad de gesto) — pero eso significa que
+  // el reset nativo de la librería (que solo prende autoScale, sin saber
+  // nada de nuestro autoscaleInfoProvider) dejó de tener efecto visible:
+  // nuestro provider lo seguía pisando con el rango manual congelado. Acá
+  // se limpia ese rango para que vuelva a delegar en el cálculo real
+  // (ver _mainAutoscaleInfoProvider/su "original()").
+  container.addEventListener('dblclick', (e) => {
+    const scaleW = chart.priceScale('right').width() || 0;
+    if (scaleW <= 0) return;
+    const boundary = container.clientWidth - scaleW;
+    const localX = e.clientX - container.getBoundingClientRect().left;
+    if (localX < boundary) return; // doble clic fuera del eje de precio: comportamiento normal
+    if (!_manualPriceRange) return; // ya está en autoescala normal, nada que resetear
+    _manualPriceRange = null;
+    chart.priceScale('right').applyOptions({ autoScale: true });
+    candleSeries.applyOptions({ autoscaleInfoProvider: _mainAutoscaleInfoProvider });
+  });
+
   // El badge y las etiquetas de los dibujos se re-posicionan acá — ESTO
   // ANTES corría en un requestAnimationFrame que se reprogramaba a sí mismo
   // para siempre (60-120 veces por segundo, sin parar nunca, incluso con el
