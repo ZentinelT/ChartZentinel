@@ -3504,6 +3504,19 @@ function renderLayoutGrid(n){
   // en su primera llamada, antes de crear los iframes).
   const iframeEls = [];
   let activePane = 1;
+  // Herramienta de dibujo elegida en la barra compartida que todavía no se
+  // usó en NINGÚN panel. Antes, elegir una herramienta y después cambiar de
+  // panel activo (sin haber dibujado nada) la perdía por completo: el panel
+  // nuevo se quedaba con lo que YA tenía (ver syncShellControls, que lee
+  // STATE.activeTool del panel recién activado) — normalmente "cursor". Acá
+  // se guarda esa elección para reaplicarla en setActivePane() al panel que
+  // se active después, hasta que se "consuma" (se usa para terminar un
+  // dibujo, lo que vuelve solo a cursor — ver zentinelToolSync) o el usuario
+  // la cancela eligiendo Cursor/Crosshair a mano. En window, no en esta
+  // clausura: _initGridFavBar (la barra de favoritos) es una función aparte
+  // que también arma herramientas en el panel activo y necesita leer/escribir
+  // esto mismo.
+  window._gridPendingTool = null;
 
   // Color del anillo del panel activo y de los divisores entre paneles —
   // nada más. Son CSS vars de ESTE documento (el shell), así que se aplican
@@ -3564,6 +3577,14 @@ function renderLayoutGrid(n){
       el.style.borderColor = active ? 'var(--pane-active)' : 'transparent';
       el.style.boxShadow = active ? '0 0 0 1px var(--pane-active), 0 0 10px var(--pane-active-glow)' : 'none';
     });
+    // Si había una herramienta de dibujo "pendiente" (ver su declaración
+    // arriba), el panel recién activado la hereda ANTES de que
+    // syncShellControls() lea su herramienta actual — así el próximo clic
+    // ahí ya la encuentra armada, en vez de perderla por el cambio de panel.
+    if (window._gridPendingTool) {
+      const f = iframeEls[idx-1];
+      if (f) { try { f.contentWindow.setTool(null, window._gridPendingTool); } catch(e){} }
+    }
     syncShellControls();
     renderShellStatus();
   }
@@ -4166,6 +4187,9 @@ function renderLayoutGrid(n){
   window.shellSetTool = function(btn, name){
     shellToolbar.querySelectorAll('.tool-btn').forEach(b=>{ if(b.id!=='btn-volume'&&b.id!=='btn-magnet'&&b.id!=='btn-ind-legend'&&b.id!=='btn-quick-trade-toggle') b.classList.remove('active'); });
     btn.classList.add('active');
+    // Queda "armada" para el próximo panel que se active, no solo para
+    // este — ver la declaración de _gridPendingTool y setActivePane.
+    window._gridPendingTool = (name === 'cursor' || name === 'cross') ? null : name;
     const f = iframeEls[activePane-1];
     if (f) { try { f.contentWindow.setTool(null, name); } catch(e){} }
   };
@@ -4272,6 +4296,12 @@ function renderLayoutGrid(n){
   // dibujo) — sin esto, la barra de afuera se quedaba mostrando la
   // herramienta vieja marcada aunque el panel ya hubiese vuelto al cursor.
   window.zentinelToolSync = function(paneId, name){
+    // La herramienta "pendiente" (ver su declaración arriba) se descarta en
+    // cuanto CUALQUIER panel vuelve solo a cursor/crosshair — eso pasa
+    // típicamente al terminar un dibujo (backToCursor()), que es justo la
+    // señal de que ya se usó y no debe seguir reapareciendo en el próximo
+    // panel que se active.
+    if (name === 'cursor' || name === 'cross') window._gridPendingTool = null;
     if (Number(paneId) !== activePane) return;
     shellToolbar.querySelectorAll('.tool-btn').forEach(b=>{ if(b.id!=='btn-volume'&&b.id!=='btn-magnet'&&b.id!=='btn-ind-legend'&&b.id!=='btn-quick-trade-toggle') b.classList.remove('active'); });
     const btn = shellToolbar.querySelector(`[data-tool="${name}"]`);
@@ -21084,6 +21114,9 @@ function _initGridFavBar(toolBtns){
         const f = _pendingFrame || (window._gridActiveFrame && window._gridActiveFrame());
         _pendingFrame = null;
         if (f){ try{ f.contentWindow.setTool(null, tool); }catch(e){} }
+        // Mismo criterio que shellSetTool (ver su comentario): queda
+        // "armada" para el próximo panel que se active, no solo para este.
+        window._gridPendingTool = (tool === 'cursor' || tool === 'cross') ? null : tool;
         bar.querySelectorAll('.fav-tool-btn').forEach(b => b.classList.remove('active'));
         btn.classList.add('active');
       });
