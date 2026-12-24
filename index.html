@@ -1246,19 +1246,18 @@
   #ohlcv-bar span b { color: #55556a; font-weight: 400; margin-right: 3px; }
   #pane-symbol-badge {
     /* Rajdhani (no --font-display/Orbitron: ese queda reservado para el
-       logo) + mayúsculas/letter-spacing, para que el símbolo se distinga a
-       simple vista de la lista de indicadores de abajo (#chart-indicator-
-       chips, --font-mono, minúsculas/normal) — pedido del usuario. */
+       logo) + letter-spacing, para que el símbolo se distinga a simple
+       vista de la lista de indicadores de abajo (#chart-indicator-chips,
+       --font-mono) — pedido del usuario. SIN text-transform: ni el
+       símbolo ni el TF se fuerzan a mayúscula — ALL_TIMEFRAMES ya trae
+       "5m" en minúscula vs "M"/"4H"/"D"/"W" en mayúscula a propósito
+       (minuto vs mes), y algunos símbolos (dexes de terceros en
+       Hyperliquid, ej. "hyna:SOL") traen un prefijo en minúscula a
+       propósito — forzar uppercase rompía los dos casos. */
     font-family: 'Rajdhani', sans-serif; font-size: 13px; font-weight: 700;
     color: #e8e8f0; margin-right: 2px;
-    letter-spacing: 1.6px; text-transform: uppercase;
+    letter-spacing: 1.6px;
   }
-  /* Unidad del timeframe (m/H/D/W/M): NO hereda el uppercase de arriba —
-     ALL_TIMEFRAMES ya usa minúscula para minutos ("5m") y mayúscula para
-     el resto ("4H"/"D"/"W"/"M" de mes) a propósito, para no confundir
-     minuto con mes. Forzar todo a mayúscula volvía "5m" indistinguible de
-     "M" (mes) — reportado por el usuario. */
-  #pane-symbol-badge .tf-unit { text-transform: none; }
 
   /* ─── STATUS BAR ──────────────────────────────────────── */
   #statusbar {
@@ -10840,14 +10839,7 @@ function updateTfBarSymbol(symbol, timeframe) {
   if (!badge) return;
   const tf = timeframe || STATE.timeframe;
   const tfInfo = ALL_TIMEFRAMES.find(t => t.tf === tf);
-  // innerHTML (antes textContent) para poder aislar la unidad del TF en su
-  // propio <span> — ver #pane-symbol-badge .tf-unit — así que escapa a
-  // mano en vez de confiar en el símbolo tal cual llega (el buscador deja
-  // tipear cualquier texto, no solo lo sugerido).
-  const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
-  badge.innerHTML = tfInfo
-    ? `${esc(symbol)} · <span class="tf-unit">${esc(tfInfo.label)}</span>`
-    : esc(symbol);
+  badge.textContent = tfInfo ? `${symbol} · ${tfInfo.label}` : symbol;
 }
 function initTfBarScrollFade(scroller, wrap) {
   const fadeL = wrap.querySelector('.tf-scroll-fade-l');
