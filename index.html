@@ -10682,26 +10682,32 @@ function fetchBrokerSymbols(){
   // se pide la lista de los dos y se unifica (Set, porque los pares más
   // comunes como BTCUSDT sí existen en ambos) para que el buscador cubra
   // todo lo que la app ya sabe pedir, no solo spot.
+  // Cada fetch externo loguea su error (CORS, bloqueo de firewall/adblock,
+  // rate-limit, geo-restricción, etc.) en vez de tragárselo en silencio —
+  // antes una falla transitoria de red quedaba cacheada como lista vacía
+  // para el resto de la sesión (ver más abajo) y el buscador parecía
+  // "roto" sin dejar ninguna pista de por qué.
+  const _logSymFetchErr = (who) => (err) => { console.error(`[symbols] ${who} (${src}) falló:`, err); return []; };
   const req = src === 'binance'
     ? Promise.all([
-        fetch(`${BINANCE_URL}/api/v3/ticker/price`).then(r=>r.json()).then(j => Array.isArray(j)?j:[]).catch(()=>[]),
-        fetch(`${BINANCE_FAPI_URL}/fapi/v1/ticker/price`).then(r=>r.json()).then(j => Array.isArray(j)?j:[]).catch(()=>[])
+        fetch(`${BINANCE_URL}/api/v3/ticker/price`).then(r=>r.json()).then(j => Array.isArray(j)?j:[]).catch(_logSymFetchErr('spot')),
+        fetch(`${BINANCE_FAPI_URL}/fapi/v1/ticker/price`).then(r=>r.json()).then(j => Array.isArray(j)?j:[]).catch(_logSymFetchErr('futures'))
       ]).then(([spot, futures]) => [...new Set([...spot, ...futures].map(s=>s.symbol))])
     : src === 'bybit'
     ? Promise.all([
-        fetch(`${BYBIT_URL}/v5/market/instruments-info?category=spot`).then(r=>r.json()).then(j => (j.result&&j.result.list)||[]).catch(()=>[]),
-        fetch(`${BYBIT_URL}/v5/market/instruments-info?category=linear&limit=1000`).then(r=>r.json()).then(j => (j.result&&j.result.list)||[]).catch(()=>[])
+        fetch(`${BYBIT_URL}/v5/market/instruments-info?category=spot`).then(r=>r.json()).then(j => (j.result&&j.result.list)||[]).catch(_logSymFetchErr('spot')),
+        fetch(`${BYBIT_URL}/v5/market/instruments-info?category=linear&limit=1000`).then(r=>r.json()).then(j => (j.result&&j.result.list)||[]).catch(_logSymFetchErr('linear'))
       ]).then(([spot, linear]) => [...new Set([...spot, ...linear].map(s=>s.symbol))])
     : src === 'hyperliquid'
     ? Promise.all([
-        fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"type":"meta"}' }).then(r=>r.json()).catch(()=>({universe:[]})),
-        fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"type":"perpDexs"}' }).then(r=>r.json()).catch(()=>[])
+        fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"type":"meta"}' }).then(r=>r.json()).catch(e=>{ _logSymFetchErr('meta')(e); return {universe:[]}; }),
+        fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"type":"perpDexs"}' }).then(r=>r.json()).catch(_logSymFetchErr('perpDexs'))
       ]).then(async ([mainMeta, dexs]) => {
         const names = (mainMeta.universe || []).map(u => u.name);
         const builderDexs = (Array.isArray(dexs) ? dexs : []).filter(d => d && d.name);
         const dexMetas = await Promise.all(builderDexs.map(d =>
           fetch(`${HYPERLIQUID_URL}/info`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ type:'meta', dex:d.name }) })
-            .then(r=>r.json()).catch(()=>({universe:[]}))
+            .then(r=>r.json()).catch(e=>{ _logSymFetchErr('dex:'+d.name)(e); return {universe:[]}; })
         ));
         // El meta de un dex de terceros ya devuelve el nombre prefijado
         // ("xyz:XYZ100"), a diferencia del meta principal (solo "BTC") —
@@ -10712,10 +10718,16 @@ function fetchBrokerSymbols(){
       })
     : fetch(`${BRIDGE_URL}/symbols`).then(r=>r.json());
   _brokerSymbolsFetching = req.then(list => {
-    _brokerSymbolsCache = Array.isArray(list) ? list : [];
-    _brokerSymbolsCacheSource = src;
-    return _brokerSymbolsCache;
-  }).catch(() => []).finally(() => { _brokerSymbolsFetching = null; });
+    const arr = Array.isArray(list) ? list : [];
+    // Solo se cachea una lista no vacía: si una falla de red (bloqueo,
+    // rate-limit, etc.) dejó la lista en [], NO se guarda como buena —
+    // así la próxima letra tipeada reintenta el fetch en vez de quedar
+    // pegada sin símbolos por el resto de la sesión (ver _logSymFetchErr).
+    if (arr.length) { _brokerSymbolsCache = arr; _brokerSymbolsCacheSource = src; }
+    else console.warn(`[symbols] lista vacía para ${src} — se reintentará en la próxima búsqueda`);
+    return arr;
+  }).catch(e => { console.error(`[symbols] fetchBrokerSymbols (${src}) falló:`, e); return []; })
+    .finally(() => { _brokerSymbolsFetching = null; });
   return _brokerSymbolsFetching;
 }
 // root: document (modo 1 gráfico) o shellSidebar (grilla) — ambos tienen
