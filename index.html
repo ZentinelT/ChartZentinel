@@ -4585,16 +4585,18 @@ function renderLayoutGrid(n){
   gbar.querySelector('#gc-dashboard').addEventListener('click', ()=>{
     window.open('dashboard.html', '_blank');
   });
-  // Fuente de datos — a diferencia de Settings/Indicators (siempre panel
-  // activo), esta SÍ respeta el selector Activo/Todos de arriba (mismo
-  // criterio que símbolo/TF — ver targetFrames()): tiene sentido cambiar
-  // la fuente de varios paneles cripto a la vez, por ejemplo. Dispara el
-  // mismo <select id="data-source-select"> que ya existe adentro de cada
-  // panel (ver su propio listener en loadChart/STATE.dataSource) en vez
-  // de duplicar esa lógica acá.
+  // Fuente de datos — a diferencia de símbolo/TF/tipo de gráfico, esta NO
+  // respeta el selector Activo/Todos de arriba: siempre pega en TODOS los
+  // paneles (iframeEls), ignorando `scope`. Antes seguía a targetFrames()
+  // como el resto, pero eso dejaba paneles con fuentes mezcladas apenas se
+  // olvidaba uno de tocar "Todos" antes de cambiarla — reportado por el
+  // usuario como confuso (quiere la grilla entera en una sola fuente
+  // siempre). Dispara el mismo <select id="data-source-select"> que ya
+  // existe adentro de cada panel (ver su propio listener en loadChart/
+  // STATE.dataSource) en vez de duplicar esa lógica acá.
   gbar.querySelector('#gc-datasource').addEventListener('change', (e) => {
     const val = e.target.value;
-    targetFrames().forEach(f => paneEval(f,
+    iframeEls.forEach(f => paneEval(f,
       `document.getElementById('data-source-select').value=${JSON.stringify(val)};`+
       `document.getElementById('data-source-select').dispatchEvent(new Event('change'));`
     ));
