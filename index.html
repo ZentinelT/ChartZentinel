@@ -1245,8 +1245,15 @@
   }
   #ohlcv-bar span b { color: #55556a; font-weight: 400; margin-right: 3px; }
   #pane-symbol-badge {
-    font-family: var(--font-ui); font-size: 11px; font-weight: 700;
+    /* --font-display (Orbitron) + mayúsculas/letter-spacing: la misma
+       tipografía de marca que .logo ("ZENTINEL" en la topbar), para que el
+       símbolo se distinga a simple vista de la lista de indicadores de
+       abajo (#chart-indicator-chips, --font-mono, minúsculas/normal) en
+       vez de verse como una línea más de la misma lista — pedido del
+       usuario. */
+    font-family: var(--font-display); font-size: 11px; font-weight: 700;
     color: #e8e8f0; margin-right: 2px;
+    letter-spacing: 1px; text-transform: uppercase;
   }
 
   /* ─── STATUS BAR ──────────────────────────────────────── */
