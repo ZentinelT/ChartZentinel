@@ -4172,6 +4172,13 @@ function renderLayoutGrid(n){
   // activo" ni la de paneEval.
   window._gridActiveFrame = () => iframeEls[activePane-1];
   window._gridPaneEval = paneEval;
+  // Para que Chart Settings (ver commitChartSettingsForm/resetChartSettings
+  // más abajo, compartidas con el modo 1 gráfico) respete el selector
+  // Activo/Todos igual que símbolo/TF — antes Settings SIEMPRE pegaba
+  // nada más que en el panel activo sin importar ese selector, aunque
+  // estuviera en "Todos" (reportado por el usuario: con 3 paneles y
+  // "Todos" elegido, un cambio en Settings solo afectaba al panel activo).
+  window._gridTargetFrames = targetFrames;
   // Para que applyIndicators() (compartida con el modo 1 gráfico), al
   // correr en el shell, pueda propagar el cambio del panel activo a los
   // demás cuando "Sync > Indicators" está prendido — mismo criterio que ya
@@ -16360,9 +16367,12 @@ function buildChartSettingsFromForm(){
 function commitChartSettingsForm(){
   const cs = buildChartSettingsFromForm();
   if (isGridShell() && window._gridActiveFrame) {
-    const f = window._gridActiveFrame();
-    if (!f) return;
-    window._gridPaneEval(f, `STATE.chartSettings = ${JSON.stringify(cs)}; saveChartSettingsState(); applyChartSettings(); renderTfBar(); setActiveTF(STATE.timeframe);`);
+    // Respeta Activo/Todos (ver window._gridTargetFrames): con "Todos" el
+    // mismo cs se aplica a cada panel de la grilla, no solo al activo.
+    const frames = window._gridTargetFrames ? window._gridTargetFrames() : [window._gridActiveFrame()];
+    frames.filter(Boolean).forEach(f => {
+      window._gridPaneEval(f, `STATE.chartSettings = ${JSON.stringify(cs)}; saveChartSettingsState(); applyChartSettings(); renderTfBar(); setActiveTF(STATE.timeframe);`);
+    });
     return;
   }
   STATE.chartSettings = cs;
@@ -16379,9 +16389,10 @@ function saveChartSettings(){
 
 function resetChartSettings(){
   if (isGridShell() && window._gridActiveFrame) {
-    const f = window._gridActiveFrame();
-    if (!f) return;
-    window._gridPaneEval(f, `STATE.chartSettings = Object.assign({}, CHART_SETTINGS_DEFAULTS); saveChartSettingsState(); applyChartSettings(); renderTfBar(); setActiveTF(STATE.timeframe);`);
+    const frames = window._gridTargetFrames ? window._gridTargetFrames() : [window._gridActiveFrame()];
+    frames.filter(Boolean).forEach(f => {
+      window._gridPaneEval(f, `STATE.chartSettings = Object.assign({}, CHART_SETTINGS_DEFAULTS); saveChartSettingsState(); applyChartSettings(); renderTfBar(); setActiveTF(STATE.timeframe);`);
+    });
     fillChartSettingsForm(Object.assign({}, CHART_SETTINGS_DEFAULTS));
     return;
   }
