@@ -3514,7 +3514,7 @@ function renderLayoutGrid(n){
   // el shell, operando sobre el panel activo vía paneEval (ver
   // isGridShell()/_gridActiveFrame más abajo) — la grilla entera queda
   // tal cual está, nunca se toca.
-  const _sharedModalsHtml = ['modal-chart-settings','modal-save-as','modal-logo-crop','modal-trades','modal-confirm','modal-calendar','modal-indicators']
+  const _sharedModalsHtml = ['modal-chart-settings','modal-save-as','modal-logo-crop','modal-trades','modal-confirm','modal-calendar','modal-indicators','modal-ind-settings']
     .map(id => { const el = document.getElementById(id); return el ? el.outerHTML : ''; }).join('');
 
   document.body.innerHTML = '';
@@ -5551,6 +5551,23 @@ function wtStrToTime(s){ const [h,m]=s.split(':').map(Number); return [h||0,m||0
 function saveChartSettingsState(){ lsSet(lsKey('td_chart_settings'), JSON.stringify(STATE.chartSettings)); }
 function saveIndicatorStylesState(){ lsSet(lsKey('td_ind_styles'), JSON.stringify(STATE.indicatorStyles)); }
 function saveIndicatorTemplatesState(){ lsSet('td_ind_templates', JSON.stringify(STATE.indicatorTemplates)); }
+// Nombre -> propiedad de STATE donde vive su config completa, para los
+// indicadores "complejos" (los únicos cuyo form en openIndicatorSettings/
+// applyIndSettingsForm lee/escribe STATE.xxx directo, no a través de
+// getIndSettingsObject/setIndSettingsObject de abajo) — lo usan esas dos
+// funciones para poder leer/escribir el panel activo en vez de esta copia
+// cuando corren en el shell de la grilla (ver isGridShell() ahí). Si se
+// agrega un indicador complejo nuevo, hay que sumarlo ACÁ también (y a
+// getIndSettingsObject/setIndSettingsObject, que ya lo necesitan).
+const IND_COMPLEX_STATE_KEY = {
+  'Watchtower 2.0': 'watchtower',
+  'Sniper': 'sniper',
+  'Sweeps': 'sweeps',
+  'Fractal Model': 'fractalModel',
+  'Stat Map 2': 'statMap2',
+  'FVG Multi TF': 'fvgMultiTf',
+  'Manipulation Leg': 'manipLeg',
+};
 // Devuelve el objeto de configuración completo de UN indicador (el mismo
 // que lee/escribe openIndicatorSettings/saveIndicatorSettings) — para
 // Watchtower/Sniper/Sweeps es su propio STATE.xxx; para cualquier otro
@@ -11654,7 +11671,33 @@ const WT_BIAS_POSITIONS = ['Top Right','Bottom Right','Middle Right','Bottom Cen
 let _indSettingsTarget = null;
 
 function openIndicatorSettings(name) {
+  // Panel embebido en una grilla (EMBED_MODE, no el shell): delega en el
+  // shell, dueño de la copia compartida de este modal (ver
+  // _sharedModalsHtml) — antes este modal se armaba DENTRO de cada panel
+  // y quedaba apretado si el usuario lo había achicado a mano (reportado
+  // por el usuario), igual que le pasaba antes a Settings/Trades.
+  if (!isGridShell() && window.top !== window && typeof window.top._gridPaneEval === 'function') {
+    window.top.openIndicatorSettings(name);
+    return;
+  }
   _indSettingsTarget = name;
+  // En el shell no hay chart propio — antes de armar el form de siempre
+  // (sin tocar esa lógica más abajo) se pisa la copia LOCAL de STATE.xxx/
+  // STATE.indicatorStyles[name] con la del panel ACTIVO, reusando
+  // getIndSettingsObject (mismo mapeo que ya usan los templates) para no
+  // duplicar acá qué leer para cada tipo de indicador.
+  if (isGridShell() && window._gridActiveFrame) {
+    const f = window._gridActiveFrame();
+    if (f) {
+      try {
+        const real = JSON.parse(window._gridPaneEval(f, `JSON.stringify(getIndSettingsObject(${JSON.stringify(name)}))`) || 'null');
+        if (real) {
+          const key = IND_COMPLEX_STATE_KEY[name];
+          if (key) STATE[key] = real; else STATE.indicatorStyles[name] = real;
+        }
+      } catch(e){}
+    }
+  }
   if (window._indSettingsResetPosition) window._indSettingsResetPosition();
   document.getElementById('ind-settings-title').textContent = name + ' — Settings';
   const body = document.getElementById('ind-settings-body');
@@ -12142,6 +12185,11 @@ function applySelectedIndTemplate(){
   const tpl = templates[name];
   if (!tpl) return;
   setIndSettingsObject(_indSettingsTarget, JSON.parse(JSON.stringify(tpl)));
+  // En el shell de la grilla, setIndSettingsObject de arriba acaba de
+  // pisar la copia LOCAL — sin este empujón, el openIndicatorSettings de
+  // abajo (que recarga desde el panel activo) pisaría el template recién
+  // aplicado con lo que el panel ya tenía guardado.
+  pushIndSettingsToActivePane();
   openIndicatorSettings(_indSettingsTarget); // refresca el formulario con los valores del template
 }
 function saveCurrentAsIndTemplate(){
@@ -12424,6 +12472,22 @@ function applyIndSettingsForm() {
       }
     }
   }
+  pushIndSettingsToActivePane();
+}
+// Si esto corre en el shell de la grilla, lo que el if/else de arriba
+// acaba de volcar es la copia LOCAL de STATE.xxx/STATE.indicatorStyles
+// (el shell no tiene chart propio) — se empuja al panel activo vía
+// setIndSettingsObject (mismo setter que ya usan los templates, así no
+// hay que repetir acá qué save*State()/redraw llamar para cada tipo de
+// indicador). No hace nada fuera de la grilla (modo 1 gráfico: ya quedó
+// aplicado arriba, en el propio STATE de esta página).
+function pushIndSettingsToActivePane(){
+  if (!isGridShell() || !window._gridActiveFrame) return;
+  const f = window._gridActiveFrame();
+  if (!f) return;
+  const key = IND_COMPLEX_STATE_KEY[_indSettingsTarget];
+  const obj = key ? STATE[key] : STATE.indicatorStyles[_indSettingsTarget];
+  if (obj) window._gridPaneEval(f, `setIndSettingsObject(${JSON.stringify(_indSettingsTarget)}, ${JSON.stringify(obj)})`);
 }
 
 function removeIndicator(name){
