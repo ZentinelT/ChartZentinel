@@ -1261,7 +1261,13 @@
     position: absolute; top: 8px; left: 8px;
     display: flex; align-items: baseline; gap: 7px;
     font-family: var(--font-mono); font-size: 9.5px; color: #8888a8;
-    background: rgba(10,10,12,.55);
+    /* .55 de opacidad dejaba pasar demasiado un cs.bgColor claro (ej.
+       blanco, elegido en Settings) — con un chart así, el gris apagado de
+       los valores OHLCV (pensado para leerse sobre ESTE pill oscuro, no
+       sobre el bgColor de atrás) quedaba prácticamente invisible —
+       reportado por el usuario. Más opaco para que el pill se imponga
+       sobre CUALQUIER cs.bgColor, no solo los oscuros. */
+    background: rgba(10,10,12,.88);
     padding: 2px 7px; border-radius: 4px;
     pointer-events: none; z-index: 6;
   }
