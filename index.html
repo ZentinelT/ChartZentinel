@@ -3549,6 +3549,13 @@ function renderLayoutGrid(n){
   // fuera de esta clausura (ver onGridAccentColorChange).
   window._applyGridAccentColor = applyGridAccentColor;
   let scope = 'active'; // 'active' | 'all' — a quién les llegan los controles globales
+  // La fuente de datos arranca en 'all' (a diferencia de symbol/TF/tipo de
+  // gráfico, que arrancan en 'active') — pedido explícito del usuario:
+  // quiere la grilla entera siempre en una sola fuente apenas abre la app,
+  // sin tener que acordarse de tocar "Todos" primero. El botón Activo/Todos
+  // sigue gobernando los dos a la vez después de tocarlo (ver su listener
+  // más abajo) — nada más cambia el arranque.
+  let dsScope = 'all';
   // ─── Sync entre paneles (Símbolo/TF/Indicadores/Dibujos/Crosshair) ──
   // Distinto de `scope` de arriba: scope decide a quién le llegan las
   // acciones manuales disparadas DESDE esta barra de afuera (buscador,
@@ -4392,7 +4399,7 @@ function renderLayoutGrid(n){
       </button>`
     ).join('');
     scopeWrap.querySelectorAll('[data-scope]').forEach(b=>{
-      b.addEventListener('click', ()=>{ scope=b.dataset.scope; renderScopeBtns(); });
+      b.addEventListener('click', ()=>{ scope=b.dataset.scope; dsScope=b.dataset.scope; renderScopeBtns(); });
     });
   }
   renderScopeBtns();
@@ -4585,18 +4592,20 @@ function renderLayoutGrid(n){
   gbar.querySelector('#gc-dashboard').addEventListener('click', ()=>{
     window.open('dashboard.html', '_blank');
   });
-  // Fuente de datos — a diferencia de símbolo/TF/tipo de gráfico, esta NO
-  // respeta el selector Activo/Todos de arriba: siempre pega en TODOS los
-  // paneles (iframeEls), ignorando `scope`. Antes seguía a targetFrames()
-  // como el resto, pero eso dejaba paneles con fuentes mezcladas apenas se
-  // olvidaba uno de tocar "Todos" antes de cambiarla — reportado por el
-  // usuario como confuso (quiere la grilla entera en una sola fuente
-  // siempre). Dispara el mismo <select id="data-source-select"> que ya
-  // existe adentro de cada panel (ver su propio listener en loadChart/
-  // STATE.dataSource) en vez de duplicar esa lógica acá.
+  // Fuente de datos — respeta el selector Activo/Todos de arriba igual que
+  // símbolo/TF (mismo botón, ver su listener más arriba), pero con su
+  // propio estado `dsScope` en vez de `scope`: arranca en 'all' aunque
+  // `scope` arranque en 'active', porque el usuario quiere la grilla
+  // entera en una sola fuente apenas abre la app, sin tener que acordarse
+  // de tocar "Todos" antes de cambiarla — después de la primera vez que se
+  // toca el botón, los dos quedan sincronizados como antes. Dispara el
+  // mismo <select id="data-source-select"> que ya existe adentro de cada
+  // panel (ver su propio listener en loadChart/STATE.dataSource) en vez
+  // de duplicar esa lógica acá.
   gbar.querySelector('#gc-datasource').addEventListener('change', (e) => {
     const val = e.target.value;
-    iframeEls.forEach(f => paneEval(f,
+    const frames = dsScope === 'all' ? iframeEls : [iframeEls[activePane-1]];
+    frames.forEach(f => paneEval(f,
       `document.getElementById('data-source-select').value=${JSON.stringify(val)};`+
       `document.getElementById('data-source-select').dispatchEvent(new Event('change'));`
     ));
