@@ -18626,9 +18626,42 @@ function refreshChart(){
   // derecho configurado en Chart Settings (cs-margin-right) — con el
   // usuario puesto en 0, el refresh igual dejaba 15 barras de aire. Usar
   // el valor guardado en vez del número mágico.
-  chart.timeScale().applyOptions({ rightOffset: STATE.chartSettings.marginRightBars ?? CHART_SETTINGS_DEFAULTS.marginRightBars, barSpacing: 8 });
-  scrollToRealTimeReliably();
+  const rightOffset = STATE.chartSettings.marginRightBars ?? CHART_SETTINGS_DEFAULTS.marginRightBars;
+  const barSpacing = 8;
+  chart.timeScale().applyOptions({ rightOffset, barSpacing });
+  // jumpToRealTimeInstant(), no scrollToRealTimeReliably(): esta última anima
+  // el scroll vela por vela hasta el borde real — reportado por el usuario
+  // como un "temblequeo"/rebobinado al tocar Refresh, muy distinto del salto
+  // directo de TradingView. Acá ya sabemos exactamente dónde está la última
+  // vela real (no venimos de un setData() recién disparado), así que no hace
+  // falta animar: calculamos el rango final y lo pegamos de una.
+  jumpToRealTimeInstant(rightOffset, barSpacing);
   setTimeout(() => btn.classList.remove('spinning'), 400); // ya no hay fetch que esperar — spin breve, solo de feedback
+}
+
+// Salto directo (sin animación) a la última vela real + el margen derecho
+// configurado — mismo mecanismo de "aplicar y verificar, reintentando si no
+// pegó" que ya usa goToDateTime() (ver su comentario grande), a diferencia
+// de scrollToRealTimeReliably() de más arriba: ahí CADA reintento dispara
+// una animación nueva de scrollToRealTime() encima de la anterior (eso es
+// lo que se ve como temblequeo); acá cada reintento reaplica el MISMO
+// rango exacto con setVisibleLogicalRange(), que no anima — si ya había
+// pegado, reaplicarlo es un no-op visual.
+function jumpToRealTimeInstant(rightOffset, barSpacing, maxAttempts){
+  const candles = window._lastCandles;
+  const cc = document.getElementById('chart-container');
+  if (!chart || !candles || !candles.length || !cc || !cc.clientWidth) return;
+  const to = (candles.length - 1) + rightOffset;
+  const visibleBars = Math.max(1, cc.clientWidth / barSpacing);
+  const from = to - visibleBars + 1;
+  (function apply(attempts){
+    chart.timeScale().setVisibleLogicalRange({ from, to });
+    setTimeout(() => {
+      const r = chart.timeScale().getVisibleLogicalRange();
+      const onTarget = r && Math.abs(r.to - to) < 1;
+      if (!onTarget && attempts < (maxAttempts || 10)) apply(attempts + 1);
+    }, 60);
+  })(0);
 }
 
 // Ver uso en loadChart: reaplica el tamaño real del contenedor (y re-scrollea
