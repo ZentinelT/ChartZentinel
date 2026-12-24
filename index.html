@@ -36,6 +36,13 @@
        --bg-primary oscuro como sobre el claro. */
     --pane-active:      #5b9cf6;
     --pane-active-glow: rgba(91,156,246,0.3);
+    /* Chip del símbolo (#pane-symbol-badge): un lift sutil sobre el pill
+       siempre-oscuro de #ohlcv-bar (ver su comentario — ese fondo no sigue
+       al tema a propósito). Este sí sigue al tema — pedido del usuario,
+       con valores DISTINTOS para claro/oscuro, no el mismo rgba estirado
+       a los dos (ver la redefinición en html[data-theme="light"]). */
+    --sym-chip-bg:     rgba(255,255,255,.08);
+    --sym-chip-border: rgba(255,255,255,.08);
     --text-primary: #e8e8f0;
     --text-secondary:#8888a8;
     --text-dim:     #55556a;
@@ -78,6 +85,8 @@
     --gold-bright:  #000000;
     --gold-dim:     #a0a0a0;
     --gold-glow:    rgba(0,0,0,0.12);
+    --sym-chip-bg:     rgba(255,255,255,.90);
+    --sym-chip-border: #dde1e8;
     --text-primary: #16171d;
     --text-secondary:#54586b;
     --text-dim:     #8d90a0;
@@ -1253,10 +1262,18 @@
        "5m" en minúscula vs "M"/"4H"/"D"/"W" en mayúscula a propósito
        (minuto vs mes), y algunos símbolos (dexes de terceros en
        Hyperliquid, ej. "hyna:SOL") traen un prefijo en minúscula a
-       propósito — forzar uppercase rompía los dos casos. */
+       propósito — forzar uppercase rompía los dos casos.
+       color/background acá SÍ siguen el tema (var(--text-primary)/
+       --sym-chip-*), a diferencia del resto de #ohlcv-bar (fijo-oscuro
+       a propósito) — pedido del usuario: un chip propio detrás del
+       nombre, sutil, con valores de claro/oscuro distintos. */
     font-family: 'Rajdhani', sans-serif; font-size: 13px; font-weight: 700;
-    color: #e8e8f0; margin-right: 2px;
+    color: var(--text-primary); margin-right: 2px;
     letter-spacing: 1.6px;
+    background: var(--sym-chip-bg);
+    border: 1px solid var(--sym-chip-border);
+    border-radius: 4px;
+    padding: 1px 6px;
   }
 
   /* ─── STATUS BAR ──────────────────────────────────────── */
