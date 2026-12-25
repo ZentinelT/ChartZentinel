@@ -5547,6 +5547,7 @@ function toggleIndicatorVisibility(name){
   else if (name === 'RSI') renderRsi();
   else if (name === 'CVD') renderCvd();
   else if (name === 'Delta por Vela') renderCandleDelta();
+  else if (name === 'Footprint') renderFootprint();
   else if (overlays[name]) overlays[name].applyOptions({ visible: !isIndicatorHidden(name) });
 }
 // Ojo de la toolbar (antes ocultaba la LISTA, ver toggleIndicatorLegend —
@@ -11548,6 +11549,7 @@ const INDICATOR_DEFS = [
   { name:'RSI', desc:'Relative Strength Index (own pane, 0-100)', color:'#c9a84c', custom:true },
   { name:'CVD', desc:'Cumulative Volume Delta en vivo (own pane) — feed de Hyperliquid XYZ100 (perp Nasdaq-100), independiente del símbolo del chart principal', color:'#4fc3f7', custom:true },
   { name:'Delta por Vela', desc:'Delta (compra−venta agresiva) acumulado por vela, pintado sobre el chart — mismo feed de Hyperliquid XYZ100 que CVD. Tiene sentido real solo con el chart en NAS100/Nasdaq-100 y TF parecido', color:'#8bd450', custom:true },
+  { name:'Footprint', desc:'Footprint completo: volumen bid×ask por nivel de precio dentro de cada vela — feed de Hyperliquid XYZ100. Necesita zoom alto (barSpacing ≥70px) para dibujar; filas resaltadas = imbalance ≥3:1', color:'#e0a83d', custom:true },
   { name:'Watchtower 2.0', desc:'Watchtower (killzones, PD/PW levels, MNO, ORG, bias) pintado en canvas (Series Primitive) en vez de SVG — no atrasa durante zoom vertical rápido', color:'#6bd4a0', custom:true },
   { name:'Sniper', desc:'HTF Sweep + CISD (ICT Zentinel Sniper)', color:'#3d8bfd', custom:true },
   { name:'Sweeps', desc:'Liquidity sweeps on the current TF (prior-bar high/low swept and rejected)', color:'#e8a33d', custom:true },
@@ -11600,6 +11602,7 @@ function applyIndicatorsList(selected) {
       else if(name==='RSI'){ destroyRsiChart(); }
       else if(name==='CVD'){ if(_cvdUnsubscribe){ _cvdUnsubscribe(); _cvdUnsubscribe=null; } destroyCvdChart(); }
       else if(name==='Delta por Vela'){ if(_deltaUnsubscribe){ _deltaUnsubscribe(); _deltaUnsubscribe=null; } if (window._candleDeltaCanvasRequestUpdate) window._candleDeltaCanvasRequestUpdate(); }
+      else if(name==='Footprint'){ if(_footprintUnsubscribe){ _footprintUnsubscribe(); _footprintUnsubscribe=null; } if (window._footprintCanvasRequestUpdate) window._footprintCanvasRequestUpdate(); }
     }
     else if(overlays[name]){ chart.removeSeries(overlays[name]); delete overlays[name]; }
   });
@@ -11646,6 +11649,7 @@ function addIndicatorSeries(name) {
     else if(name==='RSI'){ renderRsi(); }
     else if(name==='CVD'){ renderCvd(); }
     else if(name==='Delta por Vela'){ renderCandleDelta(); }
+    else if(name==='Footprint'){ renderFootprint(); }
     return;
   }
   if(overlays[name])return;
@@ -13146,6 +13150,124 @@ class CandleDeltaCanvasPrimitive {
       zOrder: () => 'top',
       renderer: () => ({
         draw: (target) => { target.useMediaCoordinateSpace(({ context: ctx }) => paintCandleDeltaCanvas(ctx)); },
+      }),
+    }];
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+//  FOOTPRINT (Hyperliquid) — tercer y más caro indicador de order flow,
+//  mismo OrderFlowFeed que CVD/Delta por Vela. Por cada vela, agrega los
+//  trades por NIVEL DE PRECIO (no solo por vela como Delta por Vela) y
+//  dibuja filas "bid x ask" — rojo = volumen vendido agresivo (side 'A',
+//  pegó contra el bid), verde = comprado agresivo (side 'B', pegó contra
+//  el ask). Fila resaltada = imbalance (un lado ≥3:1 contra el otro),
+//  mismo criterio que orderflow_trading_methodology (memoria).
+//  Solo dibuja con zoom suficiente (barSpacing alto): con el chart
+//  alejado no hay espacio real para filas legibles, y ninguna plataforma
+//  de order flow intenta mostrar footprint con 500 velas en pantalla.
+// ══════════════════════════════════════════════════════════
+const _footprintByCandle = new Map(); // candleTime -> Map(priceLevel -> {bid, ask})
+let _footprintUnsubscribe = null;
+let _footprintTick = null; // tamaño de bucket de precio, calculado una vez a partir del rango de una vela real
+const FOOTPRINT_MAX_CANDLES = 200; // tope de velas con historial de footprint (cada una guarda un Map propio, pesa más que el de Delta por Vela)
+const FOOTPRINT_MIN_BAR_SPACING = 70; // px mínimos por vela para que se vea algo
+
+// "Tick lindo" (1/2/5 × 10^n) para que el tamaño de fila no quede en un
+// número arbitrario tipo 37.42 — mismo truco que cualquier eje de precio
+// "bonito". Se calcula UNA sola vez (al llegar el primer trade útil) y
+// se mantiene fijo en la sesión: recalcularlo por vela haría que las filas
+// cambien de alto entre velas vecinas, ilegible.
+function _niceTick(raw){
+  if (!(raw > 0)) return 1;
+  const exp = Math.floor(Math.log10(raw));
+  const base = Math.pow(10, exp);
+  const n = raw / base;
+  const niceN = n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10;
+  return niceN * base;
+}
+function _footprintPriceLevel(price){
+  return _footprintTick ? Math.floor(price / _footprintTick) * _footprintTick : null;
+}
+function _footprintOnTrade(trade){
+  const bucket = _deltaBucketTimeForTrade(trade.time); // mismo bucketizador por vela que Delta por Vela
+  if (bucket === null) return;
+  if (_footprintTick === null) {
+    const candles = window._lastCandles || [];
+    const c = candles.find(x => x.time === bucket) || candles[candles.length-1];
+    if (c) _footprintTick = _niceTick(Math.max(c.high - c.low, 1e-6) / 8);
+  }
+  if (!_footprintTick) return;
+  const level = _footprintPriceLevel(trade.price);
+  let byPrice = _footprintByCandle.get(bucket);
+  if (!byPrice) { byPrice = new Map(); _footprintByCandle.set(bucket, byPrice); }
+  let row = byPrice.get(level);
+  if (!row) { row = { bid:0, ask:0 }; byPrice.set(level, row); }
+  if (trade.side === 'B') row.ask += trade.size; else row.bid += trade.size;
+  if (_footprintByCandle.size > FOOTPRINT_MAX_CANDLES) {
+    const keys = [..._footprintByCandle.keys()].sort((a,b)=>a-b);
+    keys.slice(0, keys.length - FOOTPRINT_MAX_CANDLES).forEach(k => _footprintByCandle.delete(k));
+  }
+  if (window._footprintCanvasRequestUpdate) window._footprintCanvasRequestUpdate();
+}
+function renderFootprint(){
+  const active = STATE.indicators.includes('Footprint') && !isIndicatorHidden('Footprint');
+  if (!active) {
+    if (_footprintUnsubscribe) { _footprintUnsubscribe(); _footprintUnsubscribe = null; }
+    if (window._footprintCanvasRequestUpdate) window._footprintCanvasRequestUpdate();
+    return;
+  }
+  if (!_footprintUnsubscribe) _footprintUnsubscribe = OrderFlowFeed.subscribe(_footprintOnTrade);
+}
+function _fmtFootprintVol(v){ return v >= 1000 ? (v/1000).toFixed(1)+'k' : v.toFixed(v < 1 ? 3 : 1); }
+function paintFootprintCanvas(ctx){
+  if (!STATE.indicators.includes('Footprint') || isIndicatorHidden('Footprint')) return;
+  if (!_footprintByCandle.size || !_footprintTick) return;
+  const barSpacing = chart.timeScale().options().barSpacing || 10;
+  if (barSpacing < FOOTPRINT_MIN_BAR_SPACING) return;
+  const candles = window._lastCandles || [];
+  if (!candles.length) return;
+  ctx.save();
+  ctx.font = '9px "DM Mono", monospace';
+  const halfW = Math.min(barSpacing * 0.42, 34);
+  for (let i=0;i<candles.length;i++){
+    const c = candles[i];
+    const byPrice = _footprintByCandle.get(c.time);
+    if (!byPrice || !byPrice.size) continue;
+    const x = chart.timeScale().timeToCoordinate(c.time);
+    if (x === null) continue;
+    const yLowPx = candleSeries.priceToCoordinate(c.low);
+    const yTickPx = candleSeries.priceToCoordinate(c.low + _footprintTick);
+    if (yLowPx === null || yTickPx === null) continue;
+    const pxPerTick = Math.abs(yLowPx - yTickPx);
+    if (pxPerTick < 9) continue; // filas quedarían pisadas entre sí, no vale la pena dibujarlas
+    [...byPrice.keys()].sort((a,b)=>b-a).forEach(level => {
+      const row = byPrice.get(level);
+      const yCenter = candleSeries.priceToCoordinate(level + _footprintTick/2);
+      if (yCenter === null) return;
+      const imbalanceAsk = row.ask > 0 && (row.bid === 0 || row.ask/row.bid >= 3);
+      const imbalanceBid = row.bid > 0 && (row.ask === 0 || row.bid/row.ask >= 3);
+      ctx.fillStyle = imbalanceAsk ? 'rgba(76,175,125,0.28)' : imbalanceBid ? 'rgba(224,92,92,0.28)' : 'rgba(255,255,255,0.05)';
+      ctx.fillRect(x - halfW, yCenter - pxPerTick/2, halfW*2, Math.max(1, pxPerTick-1));
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#e05c5c';
+      if (row.bid) ctx.fillText(_fmtFootprintVol(row.bid), x-2, yCenter+3);
+      ctx.textAlign = 'left';
+      ctx.fillStyle = '#4caf7d';
+      if (row.ask) ctx.fillText(_fmtFootprintVol(row.ask), x+2, yCenter+3);
+    });
+  }
+  ctx.restore();
+}
+class FootprintCanvasPrimitive {
+  attached(param) { window._footprintCanvasRequestUpdate = () => param.requestUpdate(); }
+  detached() { if (window._footprintCanvasRequestUpdate) delete window._footprintCanvasRequestUpdate; }
+  updateAllViews() {}
+  paneViews() {
+    return [{
+      zOrder: () => 'top',
+      renderer: () => ({
+        draw: (target) => { target.useMediaCoordinateSpace(({ context: ctx }) => paintFootprintCanvas(ctx)); },
       }),
     }];
   }
@@ -17863,6 +17985,7 @@ function createMainSeries(){
   candleSeries.attachPrimitive(new FvgMultiTfCanvasPrimitive());
   candleSeries.attachPrimitive(new ManipLegCanvasPrimitive());
   candleSeries.attachPrimitive(new CandleDeltaCanvasPrimitive());
+  candleSeries.attachPrimitive(new FootprintCanvasPrimitive());
   applyMainSeriesColors();
 }
 
