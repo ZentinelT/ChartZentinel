@@ -18660,7 +18660,18 @@ function scrollToRealTimeReliably(maxAttempts){
       const cc = document.getElementById('chart-container');
       const lastX = (candles && candles.length && cc)
         ? chart.timeScale().timeToCoordinate(candles[candles.length-1].time) : null;
-      const visible = lastX != null && lastX >= -5 && lastX <= cc.clientWidth + 5;
+      // cc.clientWidth > 0 es parte del chequeo a propósito: con el
+      // contenedor todavía en 0x0 (layout/resize sin asentar — típico recién
+      // al bootear), lastX también da ~0, y "lastX >= -5 && lastX <= 0+5" daba
+      // un FALSO POSITIVO ("visible") sin que la vela esté realmente en
+      // ninguna pantalla real — cortaba los reintentos ahí mismo, dejando el
+      // scroll calculado contra ese contenedor fantasma. Bug real encontrado
+      // 2026-12-25 investigando un reporte de "la vela en vivo queda afuera
+      // de pantalla al abrir el chart" (ver loadMoreHistory: el "reacomoda
+      // el mismo horario de antes" de setData() preserva fielmente ESTA
+      // posición ya rota, arrastrándola incluso después de cargar más
+      // historial).
+      const visible = lastX != null && cc.clientWidth > 0 && lastX >= -5 && lastX <= cc.clientWidth + 5;
       if (!visible && ++attempts < (maxAttempts || 10)) attempt();
     }, 60);
   }
@@ -18978,6 +18989,27 @@ async function loadMoreHistory(){
   // nuevo mientras tanto), concatenar esta respuesta vieja a
   // window._lastCandles la mezclaría con velas de OTRO instrumento.
   const _myGen = _loadChartGen;
+  // Capturado ANTES del fetch (que puede tardar — bridge/red de por medio):
+  // si la vela más reciente ya estaba en pantalla, es porque esto se disparó
+  // por el prefetch proactivo de boot (candles.length<800 dispara esto
+  // SIEMPRE al toque, aunque el usuario esté mirando el presente — ver el
+  // listener de subscribeVisibleLogicalRangeChange) y no porque el usuario
+  // esté de verdad arrastrando hacia atrás en el historial. En ese caso hay
+  // que re-asegurar el realtime DESPUÉS de insertar las velas viejas (ver
+  // más abajo) — el "reacomoda el mismo horario de antes" automático de
+  // setData() no alcanza cuando este fetch se solapa con los reintentos de
+  // scrollToRealTimeReliably() de loadChart() corriendo en paralelo: la vela
+  // en vivo terminaba cientos de barras afuera de la pantalla (bug real,
+  // reproducido en limpio: recargar sin tocar nada y esperar).
+  const _wasAtRealtime = (() => {
+    const cc = document.getElementById('chart-container');
+    const last = candles[candles.length-1];
+    if (!cc || !last) return false;
+    const x = chart.timeScale().timeToCoordinate(last.time);
+    // cc.clientWidth > 0: mismo guard que scrollToRealTimeReliably (ver su
+    // comentario) contra el falso positivo de un contenedor 0x0.
+    return x != null && cc.clientWidth > 0 && x >= -5 && x <= cc.clientWidth + 5;
+  })();
   _historyFetchBusy = true;
   try {
     const oldest = candles[0].time;
@@ -19001,6 +19033,10 @@ async function loadMoreHistory(){
     // hacia atrás y se disparaba esta carga. Con setData() ya haciendo el
     // trabajo, no hace falta (ni hay que) tocar el rango acá.
     renderSeries(STATE.timeframe);
+    // Ver _wasAtRealtime más arriba: si esto se disparó mientras el usuario
+    // (o el boot) estaba al día, reafirmamos el realtime acá — no solo
+    // confiar en que setData() lo haya dejado bien.
+    if (_wasAtRealtime) scrollToRealTimeReliably();
     // Ver el comentario de refreshAllDrawingsGeometry: con más historial
     // recién cargado, un dibujo cuyo horario había quedado "clampeado" al
     // candle más viejo disponible (porque todavía no existía este tramo)
