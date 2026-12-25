@@ -10836,12 +10836,32 @@ function wireSymbolSearch(input, box, onAdd){
   }
   function close(){ box.classList.remove('open'); matches = []; hlIdx = -1; }
   function pick(sym){ input.value = sym; close(); onAdd(); }
+  // 0 = empieza justo con lo tipeado ("SP500" en "SP500..."), 1 = empieza
+  // justo después del prefijo de dex ("SP500" en "xyz:SP500..."), 2 = la
+  // coincidencia está en cualquier otra parte. Antes todo era un solo
+  // filter().slice(0,30) sin orden — con miles de símbolos (Hyperliquid
+  // trae acciones de ~10 dexes de terceros, ver fetchBrokerSymbols), algo
+  // corto como "SP" o "500" quedaba enterrado detrás de puro cripto que
+  // también matcheaba, y el corte de 30 nunca llegaba a mostrarlo —
+  // reportado por el usuario (tenía que tipear el símbolo completo).
+  function matchRank(symUpper, q){
+    const idx = symUpper.indexOf(q);
+    if (idx === 0) return 0;
+    const colon = symUpper.indexOf(':');
+    if (colon !== -1 && idx === colon + 1) return 1;
+    return 2;
+  }
   input.addEventListener('input', async () => {
     const q = input.value.trim().toUpperCase();
     if (!q) { close(); return; }
     const all = await fetchBrokerSymbols();
     if (input.value.trim().toUpperCase() !== q) return; // siguió tipeando mientras esperaba el fetch
-    matches = all.filter(s => s.toUpperCase().includes(q)).slice(0, 30);
+    matches = all
+      .map(s => ({ s, u: s.toUpperCase() }))
+      .filter(x => x.u.includes(q))
+      .sort((a, b) => matchRank(a.u, q) - matchRank(b.u, q))
+      .slice(0, 30)
+      .map(x => x.s);
     hlIdx = -1;
     if (!matches.length) { close(); return; }
     position();
