@@ -5546,6 +5546,7 @@ function toggleIndicatorVisibility(name){
   else if (name === 'Manipulation Leg') { if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
   else if (name === 'RSI') renderRsi();
   else if (name === 'CVD') renderCvd();
+  else if (name === 'Delta por Vela') renderCandleDelta();
   else if (overlays[name]) overlays[name].applyOptions({ visible: !isIndicatorHidden(name) });
 }
 // Ojo de la toolbar (antes ocultaba la LISTA, ver toggleIndicatorLegend —
@@ -11546,6 +11547,7 @@ const INDICATOR_DEFS = [
   { name:'VWAP',    desc:'Volume Weighted Avg', color:'#c9a84c', calc:d=>vwap(d)    },
   { name:'RSI', desc:'Relative Strength Index (own pane, 0-100)', color:'#c9a84c', custom:true },
   { name:'CVD', desc:'Cumulative Volume Delta en vivo (own pane) — feed de Hyperliquid XYZ100 (perp Nasdaq-100), independiente del símbolo del chart principal', color:'#4fc3f7', custom:true },
+  { name:'Delta por Vela', desc:'Delta (compra−venta agresiva) acumulado por vela, pintado sobre el chart — mismo feed de Hyperliquid XYZ100 que CVD. Tiene sentido real solo con el chart en NAS100/Nasdaq-100 y TF parecido', color:'#8bd450', custom:true },
   { name:'Watchtower 2.0', desc:'Watchtower (killzones, PD/PW levels, MNO, ORG, bias) pintado en canvas (Series Primitive) en vez de SVG — no atrasa durante zoom vertical rápido', color:'#6bd4a0', custom:true },
   { name:'Sniper', desc:'HTF Sweep + CISD (ICT Zentinel Sniper)', color:'#3d8bfd', custom:true },
   { name:'Sweeps', desc:'Liquidity sweeps on the current TF (prior-bar high/low swept and rejected)', color:'#e8a33d', custom:true },
@@ -11597,6 +11599,7 @@ function applyIndicatorsList(selected) {
       else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=false; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
       else if(name==='RSI'){ destroyRsiChart(); }
       else if(name==='CVD'){ if(_cvdUnsubscribe){ _cvdUnsubscribe(); _cvdUnsubscribe=null; } destroyCvdChart(); }
+      else if(name==='Delta por Vela'){ if(_deltaUnsubscribe){ _deltaUnsubscribe(); _deltaUnsubscribe=null; } if (window._candleDeltaCanvasRequestUpdate) window._candleDeltaCanvasRequestUpdate(); }
     }
     else if(overlays[name]){ chart.removeSeries(overlays[name]); delete overlays[name]; }
   });
@@ -11642,6 +11645,7 @@ function addIndicatorSeries(name) {
     else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=true; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
     else if(name==='RSI'){ renderRsi(); }
     else if(name==='CVD'){ renderCvd(); }
+    else if(name==='Delta por Vela'){ renderCandleDelta(); }
     return;
   }
   if(overlays[name])return;
@@ -13041,6 +13045,109 @@ function renderCvd(){
     const label = document.getElementById('cvd-pane-label');
     if (label) label.innerHTML = `<span>CVD · XYZ100 (Hyperliquid)</span><b>conectando…</b>`;
     _cvdUnsubscribe = OrderFlowFeed.subscribe(_cvdOnTrade);
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+//  DELTA POR VELA (Hyperliquid) — segundo indicador de order flow, mismo
+//  OrderFlowFeed que CVD. En vez de un sub-pane propio, pinta un numerito
+//  (o un puntito si no entra el texto) arriba/abajo de cada vela del
+//  chart PRINCIPAL — Series Primitive, igual que Sweeps/Watchtower/etc.
+//  OJO: el delta es siempre de XYZ100 (Hyperliquid), no del símbolo que
+//  esté mostrando el chart — tiene sentido real solo si el chart muestra
+//  NAS100/Nasdaq-100 en un timeframe parecido; en otro símbolo el numerito
+//  igual aparece pero no corresponde a esas velas (ver desc del indicador).
+// ══════════════════════════════════════════════════════════
+const _deltaByCandle = new Map(); // bucketTime (= candles[i].time) -> delta acumulado
+let _deltaUnsubscribe = null;
+const DELTA_MAP_MAX_ENTRIES = 3000; // tope simple para no crecer sin límite en sesiones largas
+
+// Encuentra a qué vela de window._lastCandles pertenece un trade. Caso
+// común (altísima mayoría): el trade cae en la última vela cargada (la
+// que está formándose) — se chequea primero sin binary search. El
+// binary search de abajo es solo fallback para el caso raro de un trade
+// que llega con timestamp más viejo que la última vela.
+function _deltaBucketTimeForTrade(tradeTime){
+  const candles = window._lastCandles || [];
+  if (!candles.length) return null;
+  const last = candles[candles.length-1];
+  const barStep = candles.length > 1 ? last.time - candles[candles.length-2].time : null;
+  if (tradeTime >= last.time && (!barStep || tradeTime < last.time + barStep)) return last.time;
+  if (tradeTime < candles[0].time) return null;
+  let lo=0, hi=candles.length-1, ans=null;
+  while (lo<=hi){
+    const mid=(lo+hi)>>1;
+    if (candles[mid].time<=tradeTime){ ans=candles[mid].time; lo=mid+1; } else hi=mid-1;
+  }
+  return ans;
+}
+function _candleDeltaOnTrade(trade){
+  const bucket = _deltaBucketTimeForTrade(trade.time);
+  if (bucket === null) return;
+  const signed = trade.side === 'B' ? trade.size : -trade.size;
+  _deltaByCandle.set(bucket, (_deltaByCandle.get(bucket) || 0) + signed);
+  if (_deltaByCandle.size > DELTA_MAP_MAX_ENTRIES) {
+    const keys = [..._deltaByCandle.keys()].sort((a,b)=>a-b);
+    keys.slice(0, keys.length - DELTA_MAP_MAX_ENTRIES).forEach(k => _deltaByCandle.delete(k));
+  }
+  if (window._candleDeltaCanvasRequestUpdate) window._candleDeltaCanvasRequestUpdate();
+}
+function renderCandleDelta(){
+  const active = STATE.indicators.includes('Delta por Vela') && !isIndicatorHidden('Delta por Vela');
+  if (!active) {
+    if (_deltaUnsubscribe) { _deltaUnsubscribe(); _deltaUnsubscribe = null; }
+    if (window._candleDeltaCanvasRequestUpdate) window._candleDeltaCanvasRequestUpdate();
+    return;
+  }
+  if (!_deltaUnsubscribe) _deltaUnsubscribe = OrderFlowFeed.subscribe(_candleDeltaOnTrade);
+}
+function _formatDeltaShort(v){
+  const abs = Math.abs(v);
+  const s = abs >= 1000 ? (abs/1000).toFixed(1)+'k' : abs.toFixed(abs<10?2:0);
+  return (v>=0?'+':'−') + s;
+}
+function paintCandleDeltaCanvas(ctx){
+  if (!STATE.indicators.includes('Delta por Vela') || isIndicatorHidden('Delta por Vela')) return;
+  if (!_deltaByCandle.size) return;
+  const candles = window._lastCandles || [];
+  if (!candles.length) return;
+  const barSpacing = chart.timeScale().options().barSpacing || 10;
+  const showText = barSpacing >= 28;
+  ctx.save();
+  ctx.font = '10px "DM Mono", monospace';
+  ctx.textAlign = 'center';
+  for (let i=0;i<candles.length;i++){
+    const c = candles[i];
+    const delta = _deltaByCandle.get(c.time);
+    if (delta === undefined) continue;
+    const x = chart.timeScale().timeToCoordinate(c.time);
+    if (x === null) continue;
+    const yLow = candleSeries.priceToCoordinate(c.low);
+    const yHigh = candleSeries.priceToCoordinate(c.high);
+    if (yLow === null || yHigh === null) continue;
+    const positive = delta >= 0;
+    const color = positive ? '#4caf7d' : '#e05c5c';
+    ctx.fillStyle = color;
+    if (showText) {
+      ctx.fillText(_formatDeltaShort(delta), x, positive ? yHigh - 6 : yLow + 14);
+    } else {
+      const r = Math.max(1.5, Math.min(4, barSpacing/4));
+      ctx.beginPath(); ctx.arc(x, positive ? yHigh - 4 : yLow + 4, r, 0, Math.PI*2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+class CandleDeltaCanvasPrimitive {
+  attached(param) { window._candleDeltaCanvasRequestUpdate = () => param.requestUpdate(); }
+  detached() { if (window._candleDeltaCanvasRequestUpdate) delete window._candleDeltaCanvasRequestUpdate; }
+  updateAllViews() {}
+  paneViews() {
+    return [{
+      zOrder: () => 'top',
+      renderer: () => ({
+        draw: (target) => { target.useMediaCoordinateSpace(({ context: ctx }) => paintCandleDeltaCanvas(ctx)); },
+      }),
+    }];
   }
 }
 
@@ -17755,6 +17862,7 @@ function createMainSeries(){
   candleSeries.attachPrimitive(new FractalModelCanvasPrimitive());
   candleSeries.attachPrimitive(new FvgMultiTfCanvasPrimitive());
   candleSeries.attachPrimitive(new ManipLegCanvasPrimitive());
+  candleSeries.attachPrimitive(new CandleDeltaCanvasPrimitive());
   applyMainSeriesColors();
 }
 
