@@ -10668,6 +10668,10 @@ function _wlQuoteSource(){
 async function _wlFetchDaily(sym, source){
   if (source === 'binance') return fetchOhlcvBinance(sym, '1day', 2);
   if (source === 'bybit')   return fetchOhlcvBybit(sym, '1day', 2);
+  // Faltaba este branch — sin él, con Hyperliquid activo el watchlist
+  // caía al bridge de MT5 de abajo para CUALQUIER símbolo (no existen ahí),
+  // reportado por el usuario como "502 Bad Gateway" en bucle sin parar.
+  if (source === 'hyperliquid') return fetchOhlcvHyperliquid(sym, '1day', 2);
   const res = await fetch(`${BRIDGE_URL}/ohlcv?symbol=${encodeURIComponent(sym)}&interval=1day&bars=2`);
   return res.json();
 }
@@ -17285,7 +17289,10 @@ async function fetchOhlcvBinance(symbol, interval, bars, before){
     if (before) fUrl += `&endTime=${Math.floor((before - NY_OFFSET_SECONDS)*1000)}`;
     const fRes = await fetch(fUrl);
     rows = await fRes.json();
-    if (!Array.isArray(rows)) throw new Error((rows && rows.msg) || 'Error de Binance');
+    if (!Array.isArray(rows)) {
+      console.error(`[ohlcv] Binance (${symbol}) no devolvió velas:`, rows);
+      throw new Error((rows && rows.msg) || 'Error de Binance');
+    }
   }
   const outBars = rows.map(r => ({
     time: utcMsToNyFakeEpochSeconds(r[0]),
@@ -17342,7 +17349,10 @@ async function fetchOhlcvHyperliquid(symbol, interval, bars, before){
     body: JSON.stringify({ type:'candleSnapshot', req:{ coin, interval:hlInt, startTime, endTime } })
   });
   const rows = await res.json();
-  if (!Array.isArray(rows)) throw new Error('Error de Hyperliquid');
+  if (!Array.isArray(rows)) {
+    console.error(`[ohlcv] Hyperliquid (${symbol} -> coin=${coin}) no devolvió velas:`, rows);
+    throw new Error('Error de Hyperliquid');
+  }
   const outBars = rows.slice(-bars).map(r => ({
     time: utcMsToNyFakeEpochSeconds(r.t),
     open:+r.o, high:+r.h, low:+r.l, close:+r.c, volume:+r.v
@@ -17409,7 +17419,10 @@ async function fetchOhlcvBybit(symbol, interval, bars, before){
   if (json.retCode !== 0 || !json.result || !Array.isArray(json.result.list)) {
     json = await fetch(buildUrl('linear')).then(r => r.json());
   }
-  if (json.retCode !== 0 || !json.result || !Array.isArray(json.result.list)) throw new Error((json && json.retMsg) || 'Error de Bybit');
+  if (json.retCode !== 0 || !json.result || !Array.isArray(json.result.list)) {
+    console.error(`[ohlcv] Bybit (${symbol}) no devolvió velas:`, json);
+    throw new Error((json && json.retMsg) || 'Error de Bybit');
+  }
   // Bybit devuelve la lista del más nuevo al más viejo — al revés de lo que
   // espera el resto del código (más viejo primero, como ya vienen MT5/Binance).
   const rows = json.result.list.slice().reverse();
