@@ -1214,6 +1214,20 @@
   }
   #rsi-pane-label b { color: var(--text-primary); font-weight: 500; }
 
+  /* Subpanel de CVD (Cumulative Volume Delta) — mismo patrón que el RSI de
+     arriba: segundo chart apilado debajo, independiente del símbolo del
+     chart principal (se alimenta del feed de Hyperliquid, ver OrderFlowFeed
+     más abajo en el JS). */
+  #cvd-pane-container { flex: none; height: 120px; position: relative; border-top: 1px solid var(--sep-color); }
+  #cvd-pane-container.hidden { display: none; }
+  #cvd-resize-handle { position: absolute; top: -3px; left: 0; right: 0; height: 7px; cursor: row-resize; z-index: 6; }
+  #cvd-pane-label {
+    position: absolute; top: 4px; left: 8px; z-index: 5;
+    font-size: 11px; color: var(--text-dim); pointer-events: none;
+    display: flex; gap: 8px; align-items: baseline;
+  }
+  #cvd-pane-label b { color: var(--text-primary); font-weight: 500; }
+
   #loading-overlay {
     position: absolute; inset: 0;
     background: var(--bg-primary);
@@ -2377,6 +2391,10 @@
     <div id="rsi-pane-container" class="hidden">
       <div id="rsi-resize-handle"></div>
       <div id="rsi-pane-label"></div>
+    </div>
+    <div id="cvd-pane-container" class="hidden">
+      <div id="cvd-resize-handle"></div>
+      <div id="cvd-pane-label"></div>
     </div>
   </div>
 
@@ -5527,6 +5545,7 @@ function toggleIndicatorVisibility(name){
   else if (name === 'FVG Multi TF') { if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
   else if (name === 'Manipulation Leg') { if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
   else if (name === 'RSI') renderRsi();
+  else if (name === 'CVD') renderCvd();
   else if (overlays[name]) overlays[name].applyOptions({ visible: !isIndicatorHidden(name) });
 }
 // Ojo de la toolbar (antes ocultaba la LISTA, ver toggleIndicatorLegend —
@@ -11526,6 +11545,7 @@ const INDICATOR_DEFS = [
   { name:'SMA 50',  desc:'Simple MA 50',        color:'#f0a060', calc:d=>sma(d,50)  },
   { name:'VWAP',    desc:'Volume Weighted Avg', color:'#c9a84c', calc:d=>vwap(d)    },
   { name:'RSI', desc:'Relative Strength Index (own pane, 0-100)', color:'#c9a84c', custom:true },
+  { name:'CVD', desc:'Cumulative Volume Delta en vivo (own pane) — feed de Hyperliquid XYZ100 (perp Nasdaq-100), independiente del símbolo del chart principal', color:'#4fc3f7', custom:true },
   { name:'Watchtower 2.0', desc:'Watchtower (killzones, PD/PW levels, MNO, ORG, bias) pintado en canvas (Series Primitive) en vez de SVG — no atrasa durante zoom vertical rápido', color:'#6bd4a0', custom:true },
   { name:'Sniper', desc:'HTF Sweep + CISD (ICT Zentinel Sniper)', color:'#3d8bfd', custom:true },
   { name:'Sweeps', desc:'Liquidity sweeps on the current TF (prior-bar high/low swept and rejected)', color:'#e8a33d', custom:true },
@@ -11576,6 +11596,7 @@ function applyIndicatorsList(selected) {
       else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=false; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
       else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=false; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
       else if(name==='RSI'){ destroyRsiChart(); }
+      else if(name==='CVD'){ if(_cvdUnsubscribe){ _cvdUnsubscribe(); _cvdUnsubscribe=null; } destroyCvdChart(); }
     }
     else if(overlays[name]){ chart.removeSeries(overlays[name]); delete overlays[name]; }
   });
@@ -11620,6 +11641,7 @@ function addIndicatorSeries(name) {
     else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=true; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
     else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=true; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
     else if(name==='RSI'){ renderRsi(); }
+    else if(name==='CVD'){ renderCvd(); }
     return;
   }
   if(overlays[name])return;
@@ -12816,6 +12838,209 @@ function renderRsi(){
   if (label) {
     const last = data[data.length-1];
     label.innerHTML = `<span>RSI ${s.length}</span>${last && last.value!==undefined ? `<b>${last.value.toFixed(2)}</b>` : ''}`;
+  }
+}
+
+// ══════════════════════════════════════════════════════════
+//  ORDER FLOW (Hyperliquid) — CVD, primer indicador de order flow real.
+//  Feed independiente de STATE.symbol: XYZ100 es un perp de Nasdaq-100
+//  en Hyperliquid (mercado HIP-3 del builder dex "xyz" — coin completo
+//  "xyz:XYZ100"), siempre el mismo sin importar qué símbolo muestre el
+//  chart principal (NAS100 vía MT5, BTC vía Binance, lo que sea).
+//  OrderFlowFeed es un cliente WS singleton con ref-count: se conecta
+//  solo mientras algún indicador de order flow esté prendido, y varios
+//  indicadores (CVD hoy, delta-por-vela/footprint después) comparten la
+//  misma conexión en vez de abrir una cada uno.
+// ══════════════════════════════════════════════════════════
+const OrderFlowFeed = (function(){
+  const HL_WS_URL = 'wss://api.hyperliquid.xyz/ws';
+  const HL_COIN = 'xyz:XYZ100';
+  let ws = null, reconnectTimer = null, reconnectDelay = 1000;
+  const listeners = new Set();
+
+  function connect(){
+    if (ws) return;
+    try { ws = new WebSocket(HL_WS_URL); } catch(e){ ws = null; scheduleReconnect(); return; }
+    ws.onopen = () => {
+      reconnectDelay = 1000;
+      try { ws.send(JSON.stringify({ method:'subscribe', subscription:{ type:'trades', coin:HL_COIN } })); } catch(e){}
+    };
+    ws.onmessage = (ev) => {
+      let msg; try { msg = JSON.parse(ev.data); } catch(e){ return; }
+      if (msg.channel !== 'trades' || !Array.isArray(msg.data)) return;
+      msg.data.forEach(t => {
+        const trade = { time: Math.floor(Number(t.time) / 1000), price: Number(t.px), size: Number(t.sz), side: t.side };
+        listeners.forEach(cb => { try { cb(trade); } catch(e){} });
+      });
+    };
+    ws.onclose = () => { ws = null; if (listeners.size > 0) scheduleReconnect(); };
+    ws.onerror = () => { try { ws.close(); } catch(e){} };
+  }
+  function scheduleReconnect(){
+    if (reconnectTimer) return;
+    reconnectTimer = setTimeout(() => { reconnectTimer = null; if (listeners.size > 0) connect(); }, reconnectDelay);
+    reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+  }
+  function disconnect(){
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (ws) { try { ws.close(); } catch(e){} ws = null; }
+  }
+  return {
+    // cb(trade) por cada fill: {time (s), price, size, side:'B'|'A'}.
+    // Devuelve una función para desuscribirse (corta la conexión si era
+    // el último listener).
+    subscribe(cb){
+      listeners.add(cb);
+      if (listeners.size === 1) connect();
+      return () => {
+        listeners.delete(cb);
+        if (listeners.size === 0) disconnect();
+      };
+    }
+  };
+})();
+
+// Mismo approach de "segundo chart apilado" que el RSI de arriba — ver ese
+// comentario (línea ~12625) para por qué lightweight-charts@4.2.3 necesita
+// esto en vez de un pane nativo. A diferencia del RSI, el dato no sale de
+// window._lastCandles: es un acumulado en vivo de los trades de
+// OrderFlowFeed, así que no hace falta recalcular nada al cambiar de
+// símbolo/TF del chart principal — solo la sincronización de timeScale
+// (zoom/scroll) le interesa a este subpanel.
+let cvdChart=null, cvdSeries=null;
+let _cvdMainRangeHandler=null, _cvdResizeObserver=null, _cvdUnsubscribe=null;
+let _cvdCumulative = 0, _cvdLastTime = 0;
+const CVD_PANE_MIN_H = 60, CVD_PANE_MAX_H = 400;
+
+function getCvdMaxHeight(){
+  const wrap = document.getElementById('chart-wrap');
+  const total = wrap ? wrap.getBoundingClientRect().height : 600;
+  return Math.max(CVD_PANE_MIN_H, Math.min(CVD_PANE_MAX_H, Math.floor(total * 0.5)));
+}
+function getCvdPaneHeight(){ const h=Number(lsGet(lsKey('td_cvd_height'))); const max=getCvdMaxHeight(); return Number.isFinite(h) && h>0 ? Math.max(CVD_PANE_MIN_H, Math.min(max, h)) : Math.min(120, max); }
+function saveCvdPaneHeight(h){ lsSet(lsKey('td_cvd_height'), String(h)); }
+function applyCvdPaneHeight(){
+  const container = document.getElementById('cvd-pane-container');
+  if (container) container.style.height = getCvdPaneHeight() + 'px';
+}
+function initCvdResizeHandle(){
+  const handle = document.getElementById('cvd-resize-handle');
+  if (!handle || handle._wired) return;
+  handle._wired = true;
+  handle.addEventListener('mousedown', (e) => {
+    e.preventDefault();
+    const container = document.getElementById('cvd-pane-container');
+    const startY = e.clientY;
+    const startH = container.getBoundingClientRect().height;
+    const maxH = getCvdMaxHeight();
+    const overlay = document.createElement('div');
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;cursor:row-resize;';
+    document.body.appendChild(overlay);
+    let pendingH = null, rafId = null;
+    function applyPending(){ rafId = null; container.style.height = pendingH + 'px'; }
+    function onMove(ev){
+      const h = Math.max(CVD_PANE_MIN_H, Math.min(maxH, startH - (ev.clientY - startY)));
+      pendingH = h;
+      if (rafId === null) rafId = requestAnimationFrame(applyPending);
+    }
+    function onUp(){
+      overlay.removeEventListener('mousemove', onMove);
+      overlay.removeEventListener('mouseup', onUp);
+      overlay.remove();
+      if (rafId !== null) { cancelAnimationFrame(rafId); applyPending(); }
+      if (pendingH !== null) saveCvdPaneHeight(pendingH);
+    }
+    overlay.addEventListener('mousemove', onMove);
+    overlay.addEventListener('mouseup', onUp);
+  });
+  window.addEventListener('resize', () => {
+    if (!cvdChart) return;
+    const container = document.getElementById('cvd-pane-container');
+    const current = container.getBoundingClientRect().height;
+    const max = getCvdMaxHeight();
+    if (current > max) container.style.height = max + 'px';
+  });
+}
+
+function createCvdChart(){
+  if (cvdChart) return;
+  const container = document.getElementById('cvd-pane-container');
+  applyCvdPaneHeight();
+  container.classList.remove('hidden');
+  initCvdResizeHandle();
+  cvdChart = LightweightCharts.createChart(container, {
+    layout: { background: buildChartBackground(STATE.chartSettings), textColor:STATE.chartSettings.textColor, fontFamily:"'DM Mono', monospace", fontSize:11, attributionLogo:false },
+    grid: { vertLines:{visible:false}, horzLines:{visible:false} },
+    rightPriceScale: { borderColor:STATE.chartSettings.axisColor, minimumWidth: RIGHT_PRICE_SCALE_MIN_WIDTH, scaleMargins:{top:0.15,bottom:0.15} },
+    timeScale: { borderColor:STATE.chartSettings.axisColor, timeVisible:true, secondsVisible:false },
+    crosshair: {
+      mode: LightweightCharts.CrosshairMode.Normal,
+      vertLine: { color:STATE.chartSettings.crosshairColor, style:STATE.chartSettings.crosshairStyle, labelBackgroundColor:'#1e1e2a' },
+      horzLine: { color:STATE.chartSettings.crosshairColor, style:STATE.chartSettings.crosshairStyle, labelBackgroundColor:'#1e1e2a' },
+    },
+    localization: { timeFormatter: fmtCrosshairTime },
+    watermark: { visible:false },
+  });
+  cvdSeries = cvdChart.addLineSeries({ color:'#4fc3f7', lineWidth:2, priceLineVisible:false, lastValueVisible:true, crosshairMarkerVisible:true });
+
+  function rangesClose(a, b){ return a && b && Math.abs(a.from-b.from) < 0.05 && Math.abs(a.to-b.to) < 0.05; }
+  _cvdMainRangeHandler = (range) => {
+    if (!cvdChart || !range) return;
+    if (rangesClose(cvdChart.timeScale().getVisibleLogicalRange(), range)) return;
+    try { cvdChart.timeScale().setVisibleLogicalRange(range); } catch(e){}
+  };
+  chart.timeScale().subscribeVisibleLogicalRangeChange(_cvdMainRangeHandler);
+  cvdChart.timeScale().subscribeVisibleLogicalRangeChange((range) => {
+    if (!range) return;
+    if (rangesClose(chart.timeScale().getVisibleLogicalRange(), range)) return;
+    try { chart.timeScale().setVisibleLogicalRange(range); } catch(e){}
+  });
+  const initRange = chart.timeScale().getVisibleLogicalRange();
+  if (initRange) cvdChart.timeScale().setVisibleLogicalRange(initRange);
+
+  _cvdResizeObserver = new ResizeObserver(() => {
+    if (!cvdChart) return;
+    cvdChart.applyOptions({ width:container.clientWidth, height:container.clientHeight });
+  });
+  _cvdResizeObserver.observe(container);
+}
+
+function destroyCvdChart(){
+  if (!cvdChart) return;
+  if (_cvdMainRangeHandler) { try { chart.timeScale().unsubscribeVisibleLogicalRangeChange(_cvdMainRangeHandler); } catch(e){} _cvdMainRangeHandler=null; }
+  if (_cvdResizeObserver) { _cvdResizeObserver.disconnect(); _cvdResizeObserver=null; }
+  cvdChart.remove();
+  cvdChart=null; cvdSeries=null;
+  document.getElementById('cvd-pane-container').classList.add('hidden');
+  document.getElementById('cvd-pane-label').innerHTML='';
+}
+
+function _cvdOnTrade(trade){
+  const delta = trade.side === 'B' ? trade.size : -trade.size;
+  _cvdCumulative += delta;
+  const t = trade.time > _cvdLastTime ? trade.time : _cvdLastTime;
+  _cvdLastTime = t;
+  if (cvdSeries) { try { cvdSeries.update({ time:t, value:_cvdCumulative }); } catch(e){} }
+  const label = document.getElementById('cvd-pane-label');
+  if (label) label.innerHTML = `<span>CVD · XYZ100 (Hyperliquid)</span><b>${_cvdCumulative.toFixed(2)}</b>`;
+}
+
+function renderCvd(){
+  const active = STATE.indicators.includes('CVD') && !isIndicatorHidden('CVD');
+  if (!active) {
+    if (_cvdUnsubscribe) { _cvdUnsubscribe(); _cvdUnsubscribe=null; }
+    destroyCvdChart();
+    return;
+  }
+  if (!cvdChart) createCvdChart();
+  applyCvdPaneHeight();
+  if (!_cvdUnsubscribe) {
+    _cvdCumulative = 0;
+    _cvdLastTime = 0;
+    cvdSeries.setData([]);
+    const label = document.getElementById('cvd-pane-label');
+    if (label) label.innerHTML = `<span>CVD · XYZ100 (Hyperliquid)</span><b>conectando…</b>`;
+    _cvdUnsubscribe = OrderFlowFeed.subscribe(_cvdOnTrade);
   }
 }
 
