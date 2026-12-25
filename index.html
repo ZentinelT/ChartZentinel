@@ -10825,6 +10825,12 @@ function fetchBrokerSymbols(){
 function wireSymbolSearch(input, box, onAdd){
   if (!input || !box) return;
   let matches = [], hlIdx = -1;
+  // Precalentar la lista apenas se enfoca el input, no recién en la
+  // primera letra: con Hyperliquid (que encadena ~12 pedidos para armar
+  // la lista, ver fetchBrokerSymbols) la primera búsqueda de la sesión
+  // tarda ~2-3s — sin esto esa espera caía justo sobre la primera letra
+  // tipeada y se sentía como que el buscador no respondía.
+  input.addEventListener('focus', () => { fetchBrokerSymbols(); });
   function position(){
     const r = input.getBoundingClientRect();
     box.style.left = r.left + 'px';
@@ -10833,6 +10839,11 @@ function wireSymbolSearch(input, box, onAdd){
   }
   function renderMatches(){
     box.innerHTML = matches.map((s,i) => `<div class="add-sym-suggestion-row${i===hlIdx?' hl':''}" data-sym="${s}">${s}</div>`).join('');
+    // Sin esto, al bajar con las flechas más allá de lo que entra en los
+    // 260px del box (overflow-y:auto), el resaltado seguía avanzando pero
+    // quedaba scrolleado fuera de vista — el usuario veía bajar la
+    // selección "a ciegas" sin saber cuál estaba marcada.
+    if (hlIdx >= 0) box.children[hlIdx]?.scrollIntoView({ block: 'nearest' });
   }
   function close(){ box.classList.remove('open'); matches = []; hlIdx = -1; }
   function pick(sym){ input.value = sym; close(); onAdd(); }
@@ -10852,10 +10863,17 @@ function wireSymbolSearch(input, box, onAdd){
     return 2;
   }
   input.addEventListener('input', async () => {
+    if (!input.value.trim()) { close(); return; }
+    const all = await fetchBrokerSymbols();
+    // Releer en vez de comparar contra el q de ANTES del await: la primera
+    // vez por fuente (sobre todo Hyperliquid, que encadena ~12 pedidos para
+    // armar la lista, ver fetchBrokerSymbols) tarda, y si mientras tanto
+    // seguías tipeando, este fetch quedaba descartado una y otra vez —
+    // daba la sensación de que no pasaba nada hasta escribir varias letras
+    // y PARAR. Usando el valor actual, el resultado de ese primer fetch
+    // lento se aprovecha igual para lo que ya tengas tipeado en pantalla.
     const q = input.value.trim().toUpperCase();
     if (!q) { close(); return; }
-    const all = await fetchBrokerSymbols();
-    if (input.value.trim().toUpperCase() !== q) return; // siguió tipeando mientras esperaba el fetch
     matches = all
       .map(s => ({ s, u: s.toUpperCase() }))
       .filter(x => x.u.includes(q))
