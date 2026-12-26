@@ -19280,6 +19280,18 @@ function _notifySymbolTfChange(symbol, timeframe){
 let _loadChartGen = 0;
 async function loadChart(symbol, timeframe, _isUppercaseRetry) {
   const _myGen = ++_loadChartGen;
+  // Cambiar de símbolo/TF (o Refresh) invalida los buckets de
+  // _fvpByCandle: sus keys son candleTime del ARRAY VIEJO de velas —
+  // con el array nuevo, esos mismos números ya no corresponden a nada
+  // (o, peor, coinciden por casualidad con una vela nueva distinta).
+  // Sin este reset, un trade real que llega justo durante el cambio de
+  // símbolo/TF podía quedar bucketizado contra la última vela del
+  // símbolo/TF VIEJO (el feed de Hyperliquid no se entera de este
+  // cambio, sigue mandando trades de XYZ100 igual) — un montón gigante
+  // en un bucket fantasma, y las velas nuevas reales arrancando vacías
+  // hasta que les toque su propio trade. Reportado por el usuario
+  // 2026-12-26: una vela con muchísimos datos seguida de 1-2 vacías.
+  _fvpByCandle.clear();
   // Cambiar de símbolo/TF o refrescar en medio de un replay no tiene forma
   // sensata de "seguir" el replay (los datos de abajo cambian por completo),
   // así que directamente lo cerramos acá — cualquier camino que termine
