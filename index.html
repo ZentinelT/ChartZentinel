@@ -13048,8 +13048,8 @@ function paintFootprintVPCanvas(ctx){
     const candleHeightPx = yLowPx - yHighPx;
     const effLevels = Math.max(1, Math.min(nLevels, Math.floor(candleHeightPx / FVP_MIN_ROW_PX)));
 
-    let xyzLow = Infinity, xyzHigh = -Infinity, totalVol = 0;
-    for (const t of trades){ if (t.price < xyzLow) xyzLow = t.price; if (t.price > xyzHigh) xyzHigh = t.price; totalVol += t.size; }
+    let xyzLow = Infinity, xyzHigh = -Infinity, totalVol = 0, totalBuy = 0;
+    for (const t of trades){ if (t.price < xyzLow) xyzLow = t.price; if (t.price > xyzHigh) xyzHigh = t.price; totalVol += t.size; if (t.side==='B') totalBuy += t.size; }
     if (!isFinite(xyzLow) || totalVol <= 0) continue;
     const span = Math.max(xyzHigh - xyzLow, 1e-9);
     const levelHeight = span / effLevels;
@@ -13102,7 +13102,31 @@ function paintFootprintVPCanvas(ctx){
       ctx.lineTo(x + maxHalfWidth, pocY);
       ctx.stroke();
     }
+
+    // Resumen SIEMPRE visible, a propósito NO gateado por rowPxH/effLevels
+    // (a diferencia de las filas de detalle, que necesitan espacio real
+    // para entrar) — mismo elemento "Delta / Total" de la captura de
+    // referencia que mandó el usuario de su script en TradingView. Da
+    // información real de la vela (delta neto, volumen total) legible a
+    // cualquier zoom razonable, aunque las filas de detalle por nivel de
+    // precio no entren.
+    if (cfg.showDelta){
+      const totalDelta = totalBuy - (totalVol - totalBuy);
+      const labelW = Math.max(54, maxHalfWidth * 2);
+      const line1 = 'Δ ' + (totalDelta>=0?'+':'') + _fmtFvpVol(totalDelta);
+      const line2 = 'Σ ' + _fmtFvpVol(totalVol);
+      const labelY = yLowPx + 14;
+      ctx.fillStyle = 'rgba(20,20,28,0.85)';
+      ctx.fillRect(x - labelW/2, labelY - 10, labelW, 24);
+      ctx.font = 'bold 9px "DM Mono", monospace';
+      ctx.fillStyle = totalDelta > 0 ? '#4caf7d' : totalDelta < 0 ? '#e05c5c' : '#ddd';
+      ctx.fillText(line1, x, labelY);
+      ctx.font = '9px "DM Mono", monospace';
+      ctx.fillStyle = '#aaa';
+      ctx.fillText(line2, x, labelY + 12);
+    }
   }
+  ctx.font = '9px "DM Mono", monospace';
   ctx.restore();
 }
 class FootprintVPCanvasPrimitive {
