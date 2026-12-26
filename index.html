@@ -13045,7 +13045,14 @@ function paintFootprintVPCanvas(ctx){
     // para que se vean"). Con esto, una vela chica en pantalla dibuja
     // menos filas pero más gruesas (legibles); con suficiente zoom llega
     // al `numLevels` configurado por el usuario, igual que antes.
-    const candleHeightPx = yLowPx - yHighPx;
+    // min/max explícito (no asumir yLowPx>yHighPx por los nombres) — con
+    // eje de precio invertido o casos límite de autoscale, confiar en el
+    // orden de los nombres en vez del valor real podía dar un alto
+    // negativo y filas calculadas fuera de la vela (reportado por el
+    // usuario 2026-12-26 con captura: filas flotando arriba/abajo del
+    // cuerpo real).
+    const yTop = Math.min(yLowPx, yHighPx), yBot = Math.max(yLowPx, yHighPx);
+    const candleHeightPx = yBot - yTop;
     const effLevels = Math.max(1, Math.min(nLevels, Math.floor(candleHeightPx / FVP_MIN_ROW_PX)));
 
     let xyzLow = Infinity, xyzHigh = -Infinity, totalVol = 0, totalBuy = 0;
@@ -13074,7 +13081,7 @@ function paintFootprintVPCanvas(ctx){
       const tv = b.buy + b.sell;
       if (tv <= 0) continue;
       const frac = (k + 0.5) / effLevels; // k=0 -> precio más bajo de la vela
-      const yCenter = yLowPx - frac * (yLowPx - yHighPx);
+      const yCenter = yBot - frac * candleHeightPx;
       const widthFrac = tv / maxBinVol; // normalizado al nivel de mayor volumen (mismo criterio que el Pine: ancho relativo al máximo)
       const totalW = widthFrac * maxHalfWidth * 2;
       const buyW = totalW * (b.buy / tv);
@@ -13094,7 +13101,7 @@ function paintFootprintVPCanvas(ctx){
     }
     if (cfg.showPOC){
       const pocFrac = (pocIdx + 0.5) / effLevels;
-      const pocY = yLowPx - pocFrac * (yLowPx - yHighPx);
+      const pocY = yBot - pocFrac * candleHeightPx;
       ctx.strokeStyle = '#ffd54a';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -13115,7 +13122,7 @@ function paintFootprintVPCanvas(ctx){
       const labelW = Math.max(54, maxHalfWidth * 2);
       const line1 = 'Δ ' + (totalDelta>=0?'+':'') + _fmtFvpVol(totalDelta);
       const line2 = 'Σ ' + _fmtFvpVol(totalVol);
-      const labelY = yLowPx + 14;
+      const labelY = yBot + 14;
       ctx.fillStyle = 'rgba(20,20,28,0.85)';
       ctx.fillRect(x - labelW/2, labelY - 10, labelW, 24);
       ctx.font = 'bold 9px "DM Mono", monospace';
