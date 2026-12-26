@@ -12981,6 +12981,7 @@ let _fvpUnsubscribe = null;
 const FVP_MAX_CANDLES = 200;
 const FVP_MAX_TRADES_PER_CANDLE = 3000;
 const FVP_MIN_BAR_SPACING = 20; // piso bajo a propósito: siempre hay al menos 1 fila real (a diferencia del footprint anterior)
+const FVP_MIN_ROW_PX = 14; // alto mínimo por fila en pantalla — por debajo de esto se dibujan MENOS filas (no más finitas), ver "effLevels" en paintFootprintVPCanvas
 
 function _fvpOnTrade(trade){
   const bucket = _ofBucketTimeForTrade(trade.time);
@@ -13036,17 +13037,28 @@ function paintFootprintVPCanvas(ctx){
     const yHighPx = candleSeries.priceToCoordinate(c.high);
     if (yLowPx === null || yHighPx === null) continue;
 
+    // Cantidad de filas ADAPTADA al alto real en pantalla de esta vela, con
+    // un piso de FVP_MIN_ROW_PX por fila — antes se dividía siempre en
+    // `nLevels` fijo (10 por defecto) sin importar si la vela medía 200px
+    // o 20px, y con poco zoom las filas quedaban de 1-2px, invisibles
+    // (reportado por el usuario 2026-12-26: "hay que hacerle mucho zoom
+    // para que se vean"). Con esto, una vela chica en pantalla dibuja
+    // menos filas pero más gruesas (legibles); con suficiente zoom llega
+    // al `numLevels` configurado por el usuario, igual que antes.
+    const candleHeightPx = yLowPx - yHighPx;
+    const effLevels = Math.max(1, Math.min(nLevels, Math.floor(candleHeightPx / FVP_MIN_ROW_PX)));
+
     let xyzLow = Infinity, xyzHigh = -Infinity, totalVol = 0;
     for (const t of trades){ if (t.price < xyzLow) xyzLow = t.price; if (t.price > xyzHigh) xyzHigh = t.price; totalVol += t.size; }
     if (!isFinite(xyzLow) || totalVol <= 0) continue;
     const span = Math.max(xyzHigh - xyzLow, 1e-9);
-    const levelHeight = span / nLevels;
+    const levelHeight = span / effLevels;
 
-    const bins = new Array(nLevels);
-    for (let k=0;k<nLevels;k++) bins[k] = { buy:0, sell:0 };
+    const bins = new Array(effLevels);
+    for (let k=0;k<effLevels;k++) bins[k] = { buy:0, sell:0 };
     trades.forEach(t => {
       let idx = Math.floor((t.price - xyzLow) / levelHeight);
-      if (idx >= nLevels) idx = nLevels-1;
+      if (idx >= effLevels) idx = effLevels-1;
       if (idx < 0) idx = 0;
       if (t.side === 'B') bins[idx].buy += t.size; else bins[idx].sell += t.size;
     });
@@ -13055,13 +13067,13 @@ function paintFootprintVPCanvas(ctx){
     bins.forEach((b,k) => { const tv=b.buy+b.sell; if (tv>maxBinVol){ maxBinVol=tv; pocIdx=k; } });
     if (maxBinVol <= 0) continue;
 
-    const rowPxH = (yLowPx - yHighPx) / nLevels;
+    const rowPxH = candleHeightPx / effLevels;
     const showNumsHere = cfg.showNumbers && rowPxH >= 8;
-    for (let k=0;k<nLevels;k++){
+    for (let k=0;k<effLevels;k++){
       const b = bins[k];
       const tv = b.buy + b.sell;
       if (tv <= 0) continue;
-      const frac = (k + 0.5) / nLevels; // k=0 -> precio más bajo de la vela
+      const frac = (k + 0.5) / effLevels; // k=0 -> precio más bajo de la vela
       const yCenter = yLowPx - frac * (yLowPx - yHighPx);
       const widthFrac = tv / maxBinVol; // normalizado al nivel de mayor volumen (mismo criterio que el Pine: ancho relativo al máximo)
       const totalW = widthFrac * maxHalfWidth * 2;
@@ -13081,7 +13093,7 @@ function paintFootprintVPCanvas(ctx){
       }
     }
     if (cfg.showPOC){
-      const pocFrac = (pocIdx + 0.5) / nLevels;
+      const pocFrac = (pocIdx + 0.5) / effLevels;
       const pocY = yLowPx - pocFrac * (yLowPx - yHighPx);
       ctx.strokeStyle = '#ffd54a';
       ctx.lineWidth = 1.5;
