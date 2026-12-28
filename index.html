@@ -11505,6 +11505,23 @@ const LAYOUT_ICONS = {
 const LAYOUT_LABELS = { 1:'1 chart', 2:'2 charts', 3:'3 charts', 4:'4 charts' };
 function goToLayout(v){
   if (v!=='1' && !EMBED_MODE && LAYOUT_N===1) clonePaneState('', '_p1');
+  // Cambiar la cantidad de paneles DESDE ACÁ (el selector normal, no el
+  // menú de Diseños) tiene que soltar el diseño que estuviera activo — si
+  // no, quedaba marcado "activo" para siempre, y el autoguardado (que no
+  // tiene forma de saber que el layout cambió por otra vía) seguía
+  // escribiéndole encima con el estado de la cantidad de paneles NUEVA.
+  // Resultado real, reportado por el usuario: guardó un diseño de 3
+  // paneles, en algún momento volvió a 1 panel con ESTE selector (sin
+  // pasar por Diseños), y el autoguardado silenciosamente lo encogió a
+  // layout:1 — la próxima vez que lo elegía, ya no abría los 3 paneles
+  // porque el diseño guardado ya no decía "3" (bug reproducido y la
+  // corrección aplicada manualmente sobre el diseño ya dañado del
+  // usuario, ver memoria de este arreglo). autosaveActiveDesign() antes
+  // de soltarlo: por si había cambios reales sin guardar en el diseño
+  // ANTERIOR, se los guarda tal cual estaban — recién después se
+  // desactiva, para no perder ese último guardado legítimo.
+  autosaveActiveDesign();
+  lsSet(DESIGN_ACTIVE_KEY, '');
   // Para que la próxima vez que se abra la app aparezca con esta misma
   // cantidad de paneles (ver la redirección del arranque, más arriba).
   lsSet('td_layout', String(v));
