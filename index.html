@@ -9746,6 +9746,17 @@ function initDrawingLayer() {
       return;
     }
     if (STATE.activeTool !== 'cursor') return;
+    // Click sobre la pastilla SL/TP/posición (su × para quitar el nivel o
+    // cerrar la operación, ver renderOrderLineBadges/renderOrderPositionBadges):
+    // la pastilla se dibuja siempre a la MISMA altura que su línea, así que
+    // hitTestOrderLine de acá abajo (que solo mira "y", no "x") la detectaba
+    // SIEMPRE como "agarré la línea para arrastrarla" antes de que el click
+    // llegara a la pastilla — la × nunca respondía (reportado por el
+    // usuario: "cuando quiero cerrar el stop loss, no responde la x desde
+    // el gráfico"). Dejar pasar el click tal cual cuando cae sobre una
+    // pastilla, para que su propio onclick (clearOrderLevel/closeTradeById)
+    // sea el que decida.
+    if (e.target.closest && e.target.closest('.order-pos-badge')) return;
     const rect = container.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
 
