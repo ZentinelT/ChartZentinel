@@ -4249,8 +4249,15 @@ function renderLayoutGrid(n){
     ensureWlQuotesPolling();
   }
   window.shellSelectSymbol = function(sym){
-    const f = iframeEls[activePane-1];
-    if (f) { try { f.contentWindow.selectSymbol(sym); } catch(e){} }
+    // Antes pegaba directo sobre el panel activo nomás (f.contentWindow.
+    // selectSymbol), sin pasar por targetFrames()/broadcast() como el
+    // resto de las acciones de esta barra (buscador, TF rápido, Settings,
+    // chart type...) — con "Todos" elegido, clickear un símbolo de la
+    // watchlist igual solo cambiaba el panel activo (reportado por el
+    // usuario). Unificado con el mismo camino que ya usa
+    // applyGcSymbolInput, para que el selector Activo/Todos se respete acá
+    // también.
+    broadcast({ type:'zentinel:setSymbol', symbol:sym });
     renderShellWatchlist();
   };
   window.shellAddSymbol = function(){
