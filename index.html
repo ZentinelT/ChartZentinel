@@ -9746,17 +9746,18 @@ function initDrawingLayer() {
       return;
     }
     if (STATE.activeTool !== 'cursor') return;
-    // Click sobre la pastilla SL/TP/posición (su × para quitar el nivel o
-    // cerrar la operación, ver renderOrderLineBadges/renderOrderPositionBadges):
+    // Click sobre el ícono × de la pastilla SL/TP/posición (quitar el nivel
+    // o cerrar la operación, ver renderOrderLineBadges/renderOrderPositionBadges):
     // la pastilla se dibuja siempre a la MISMA altura que su línea, así que
     // hitTestOrderLine de acá abajo (que solo mira "y", no "x") la detectaba
     // SIEMPRE como "agarré la línea para arrastrarla" antes de que el click
-    // llegara a la pastilla — la × nunca respondía (reportado por el
-    // usuario: "cuando quiero cerrar el stop loss, no responde la x desde
-    // el gráfico"). Dejar pasar el click tal cual cuando cae sobre una
-    // pastilla, para que su propio onclick (clearOrderLevel/closeTradeById)
-    // sea el que decida.
-    if (e.target.closest && e.target.closest('.order-pos-badge')) return;
+    // llegara a la ×, que nunca respondía (reportado por el usuario:
+    // "cuando quiero cerrar el stop loss, no responde la x desde el
+    // gráfico"). Ojo: tiene que ser SOLO el ícono ×, no toda la pastilla —
+    // dejar pasar el resto de la pastilla también rompía poder agarrar y
+    // arrastrar la línea desde ahí (reportado: "no me deja arrastrar los
+    // niveles de TP y SL"), que es el lugar más natural para agarrarla.
+    if (e.target.closest && e.target.closest('.order-pos-badge-x')) return;
     const rect = container.getBoundingClientRect();
     const mx = e.clientX - rect.left, my = e.clientY - rect.top;
 
