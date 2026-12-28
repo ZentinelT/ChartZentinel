@@ -3596,14 +3596,25 @@ function renderLayoutGrid(n){
   // Lo usa el control de Settings › Design › Multi-chart grid, que vive
   // fuera de esta clausura (ver onGridAccentColorChange).
   window._applyGridAccentColor = applyGridAccentColor;
-  let scope = 'active'; // 'active' | 'all' — a quién les llegan los controles globales
-  // La fuente de datos arranca en 'all' (a diferencia de symbol/TF/tipo de
-  // gráfico, que arrancan en 'active') — pedido explícito del usuario:
-  // quiere la grilla entera siempre en una sola fuente apenas abre la app,
-  // sin tener que acordarse de tocar "Todos" primero. El botón Activo/Todos
-  // sigue gobernando los dos a la vez después de tocarlo (ver su listener
-  // más abajo) — nada más cambia el arranque.
-  let dsScope = 'all';
+  // 'active' | 'all' — a quién le llegan las acciones disparadas DESDE esta
+  // barra de afuera: símbolo, TF rápido, tipo de gráfico, fuente de datos,
+  // refrescar, el ojo de "mostrar/ocultar todos los indicadores", y
+  // Guardar/Reset del modal de Settings (ver commitChartSettingsForm/
+  // resetChartSettings más abajo — pese a lo que decía un comentario viejo
+  // de esta misma función, Settings SÍ lo respeta). Organizado en una sola
+  // variable — antes existía además `dsScope`, una copia paralela usada
+  // solo por Data Source, ver `scopeTouched` más abajo para el único motivo
+  // real de que esos dos hayan sido variables separadas.
+  let scope = 'active';
+  // Caso especial de Data Source: arranca comportándose como si `scope`
+  // fuera 'all' aunque arriba diga 'active' — pedido explícito del
+  // usuario, quiere la grilla entera en una sola fuente apenas abre la
+  // app, sin acordarse de tocar "Todos" antes de elegirla. Apenas se toca
+  // el botón Activo/Todos una vez (sea cual sea el valor elegido), Data
+  // Source pasa a seguir `scope` como todo lo demás — ver su listener más
+  // abajo y el de Data Source (acá solo vive el flag, no una copia del
+  // estado).
+  let scopeTouched = false;
   // ─── Sync entre paneles (Símbolo/TF/Indicadores/Dibujos/Crosshair) ──
   // Distinto de `scope` de arriba: scope decide a quién le llegan las
   // acciones manuales disparadas DESDE esta barra de afuera (buscador,
@@ -3933,10 +3944,31 @@ function renderLayoutGrid(n){
       { key:'indicators', label:'Indicators' },
       { key:'crosshair',  label:'Crosshair' },
     ];
+    // Espejo del selector Activo/Todos de la barra de arriba (ver
+    // scopeRenderTargets/renderScopeBtns, más abajo en esta misma función
+    // de afuera): acá solo se deja el contenedor vacío — ese otro bloque,
+    // que corre DESPUÉS de este IIFE pero en el mismo arranque, es el que
+    // lo registra como un target más y lo completa, para no depender de
+    // código que todavía no existe en este punto de la ejecución. Pensado
+    // para que abrir este popup sea, de un vistazo, el lugar único donde
+    // se ve y controla TODO lo de multi-panel (antes había que acordarse
+    // de que el botón de la otra barra también importaba acá).
     popup.innerHTML = [1,2,3,4].map(v =>
       `<div class="layout-opt-row${v===n?' active':''}" data-layout="${v}">${LAYOUT_ICONS[v]}<span>${LAYOUT_LABELS[v]}</span></div>`
     ).join('') + `<div class="sync-section">
+      <div class="sync-section-label">Scope</div>
+      <div id="popup-scope-mirror" style="display:flex;gap:2px;padding:2px 8px 6px;"></div>
+      <div style="font-size:10.5px;color:var(--text-dim);padding:0 8px 6px;line-height:1.45;">
+        A quién afectan el símbolo, TF rápido, tipo de gráfico, fuente de
+        datos, refrescar y Guardar de Settings, disparados desde la barra
+        de arriba.
+      </div>
+    </div><div class="sync-section">
       <div class="sync-section-label">Sync across panels</div>
+      <div style="font-size:10.5px;color:var(--text-dim);padding:0 8px 6px;line-height:1.45;">
+        Distinto de Scope: esto sincroniza cambios hechos DENTRO de un
+        panel (no desde esta barra), sin importar cuál esté activo.
+      </div>
       ${SYNC_ROWS.map(r => `
         <label class="sync-row" data-sync="${r.key}">
           <span class="sync-row-label">${r.label}</span>
@@ -4447,16 +4479,36 @@ function renderLayoutGrid(n){
     active: '<rect x="4" y="4" width="16" height="16" rx="2"/>',
     all: '<rect x="3" y="3" width="8" height="8" rx="1"/><rect x="13" y="3" width="8" height="8" rx="1"/><rect x="3" y="13" width="8" height="8" rx="1"/><rect x="13" y="13" width="8" height="8" rx="1"/>',
   };
-  function renderScopeBtns(){
-    scopeWrap.innerHTML = ['active','all'].map(s =>
-      `<button class="layout-btn${s===scope?' active':''}" data-scope="${s}" title="${s==='active'?'Active panel':'All panels'} — who is affected by the symbol and quick TF in this bar">
+  // Texto completo del tooltip (antes decía solo "symbol and quick TF",
+  // que quedó desactualizado apenas este selector empezó a gobernar más
+  // cosas) — se arma una sola vez y se reusa en las dos copias del botón
+  // (acá y la de initShellLayoutPicker, ver más abajo).
+  const SCOPE_BTN_WHAT = 'Symbol, quick TF, chart type, data source, refresh, indicator visibility and Settings save/reset';
+  // scopeRenderTargets: todas las copias en pantalla del botón Activo/Todos
+  // (hoy esta barra + la del popup "N Paneles") — registrarlas acá permite
+  // que tocar cualquiera de las dos actualice la otra sin mantener dos
+  // estados por separado.
+  const scopeRenderTargets = [];
+  function renderScopeBtnsInto(wrap){
+    wrap.innerHTML = ['active','all'].map(s =>
+      `<button class="layout-btn${s===scope?' active':''}" data-scope="${s}" title="${s==='active'?'Active panel':'All panels'} — ${SCOPE_BTN_WHAT}">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="14" height="14">${SCOPE_ICONS[s]}</svg>
       </button>`
     ).join('');
-    scopeWrap.querySelectorAll('[data-scope]').forEach(b=>{
-      b.addEventListener('click', ()=>{ scope=b.dataset.scope; dsScope=b.dataset.scope; renderScopeBtns(); });
+    wrap.querySelectorAll('[data-scope]').forEach(b=>{
+      b.addEventListener('click', ()=>{ scope=b.dataset.scope; scopeTouched=true; renderScopeBtns(); });
     });
   }
+  function renderScopeBtns(){
+    scopeRenderTargets.forEach(renderScopeBtnsInto);
+  }
+  scopeRenderTargets.push(scopeWrap);
+  // Mirror dentro del popup "N Paneles" (ver initShellLayoutPicker más
+  // arriba, que ya dejó este contenedor vacío en el DOM) — si existe, se
+  // suma como otro target más: un solo estado (`scope`), dos lugares que
+  // lo muestran y lo controlan.
+  const popupScopeMirror = gbar.querySelector('#popup-scope-mirror');
+  if (popupScopeMirror) scopeRenderTargets.push(popupScopeMirror);
   renderScopeBtns();
 
   // Símbolo: Enter para aplicar
@@ -4592,9 +4644,17 @@ function renderLayoutGrid(n){
   gbar.querySelector('#gc-refresh').addEventListener('click', ()=>{
     broadcast({ type:'zentinel:refresh' });
   });
-  // Settings abre un modal — no tiene sentido "a todos" (solo se puede
-  // mirar uno a la vez), así que siempre apunta al panel activo sin
-  // importar lo que diga el selector de alcance.
+  // Settings abre un modal — no tiene sentido "a todos" para decidir QUÉ
+  // SE MUESTRA (solo se puede mirar un panel a la vez), así que abrirlo
+  // siempre lee los valores del panel ACTIVO, sin importar el selector de
+  // alcance. Pero Guardar/Reset es otra cosa: esos sí respetan Activo/Todos
+  // (ver `_gridTargetFrames`/`scope` en commitChartSettingsForm y
+  // resetChartSettings, más abajo en el archivo) — con "Todos" elegido,
+  // Guardar aplica los mismos valores del form a cada panel de la grilla,
+  // no solo al que estaba activo cuando se abrió el modal. Antes este
+  // comentario decía que Settings "siempre" ignoraba el selector, lo cual
+  // ya no es cierto para Guardar/Reset — corregido para no confundir a
+  // futuro (código real manda, no este comentario).
   //
   // El modal vive ACÁ AFUERA, en el shell (ver _sharedModalsHtml al
   // principio de esta función) — NO adentro del iframe del panel activo.
@@ -4648,18 +4708,19 @@ function renderLayoutGrid(n){
     window.open('dashboard.html', '_blank');
   });
   // Fuente de datos — respeta el selector Activo/Todos de arriba igual que
-  // símbolo/TF (mismo botón, ver su listener más arriba), pero con su
-  // propio estado `dsScope` en vez de `scope`: arranca en 'all' aunque
-  // `scope` arranque en 'active', porque el usuario quiere la grilla
-  // entera en una sola fuente apenas abre la app, sin tener que acordarse
-  // de tocar "Todos" antes de cambiarla — después de la primera vez que se
-  // toca el botón, los dos quedan sincronizados como antes. Dispara el
-  // mismo <select id="data-source-select"> que ya existe adentro de cada
-  // panel (ver su propio listener en loadChart/STATE.dataSource) en vez
-  // de duplicar esa lógica acá.
+  // símbolo/TF (mismo botón y mismo estado `scope`), salvo ANTES de que se
+  // haya tocado ese botón por primera vez (`scopeTouched`): ahí se
+  // comporta como 'all' aunque `scope` diga 'active', porque el usuario
+  // quiere la grilla entera en una sola fuente apenas abre la app, sin
+  // tener que acordarse de tocar "Todos" antes de cambiarla — ver
+  // `scopeTouched` donde se declara `scope` más arriba. Dispara el mismo
+  // <select id="data-source-select"> que ya existe adentro de cada panel
+  // (ver su propio listener en loadChart/STATE.dataSource) en vez de
+  // duplicar esa lógica acá.
   gbar.querySelector('#gc-datasource').addEventListener('change', (e) => {
     const val = e.target.value;
-    const frames = dsScope === 'all' ? iframeEls : [iframeEls[activePane-1]];
+    const effScope = scopeTouched ? scope : 'all';
+    const frames = effScope === 'all' ? iframeEls : [iframeEls[activePane-1]];
     frames.forEach(f => paneEval(f,
       `document.getElementById('data-source-select').value=${JSON.stringify(val)};`+
       `document.getElementById('data-source-select').dispatchEvent(new Event('change'));`
