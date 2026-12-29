@@ -5536,7 +5536,7 @@ const STATE = {
   magnetMode: (() => { const v = lsGet(lsKey('td_magnet')); return (v==='strong'||v==='1') ? 'strong' : v==='weak' ? 'weak' : 'off'; })(),
   watchtower: Object.assign({
     killzones:true, pdLevels:true, pwLevels:true, mno:true, org:true, bias:true,
-    orgColor:'#ffeb3b', boxOpacity:10, histDays:3,
+    orgColor:'#ffeb3b', boxOpacity:10, histDays:3, pdpwExtendBars:8,
     labelColor:'#ffffff', // legacy — ya no se usa (cada sección tiene su propio color)
     behindCandles:false,
     pdColor:'#ffffff', pdHlStyle:'solid', pdMStyle:'dashed',
@@ -11904,6 +11904,10 @@ function openIndicatorSettings(name) {
         <span style="flex:1">Killzones visual history (days back)</span>
         <input type="number" id="wt-hist-days" min="1" max="60" step="1" value="${STATE.watchtower.histDays}" style="width:56px">
       </div>`
+      + `<div class="wt-set-row" style="gap:8px">
+        <span style="flex:1">PD/PW lines length past last candle (bars)</span>
+        <input type="number" id="wt-pdpw-extend" min="0" max="200" step="1" value="${STATE.watchtower.pdpwExtendBars??8}" style="width:56px">
+      </div>`
       + `<div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Previous Day Levels</div>
       <div class="wt-set-row" style="gap:8px">
         <span style="flex:1">Color</span>
@@ -12442,6 +12446,8 @@ function applyIndSettingsForm() {
     if (colorEl) STATE.watchtower.orgColor = colorEl.value;
     if (boxOpacityEl) STATE.watchtower.boxOpacity = Math.max(0, Math.min(100, Number(boxOpacityEl.value) || 0));
     if (histDaysEl) STATE.watchtower.histDays = Math.max(1, Math.min(60, Number(histDaysEl.value) || 3));
+    const pdpwExtendEl=document.getElementById('wt-pdpw-extend');
+    if (pdpwExtendEl) STATE.watchtower.pdpwExtendBars = Math.max(0, Math.min(200, Number(pdpwExtendEl.value) || 0));
     const pdColorEl=document.getElementById('wt-pd-color');
     const pdHlStyleEl=document.getElementById('wt-pd-hl-style');
     const pdMStyleEl=document.getElementById('wt-pd-m-style');
@@ -13618,7 +13624,7 @@ function renderWtPrevDay(svg, byDate, dateKeys, lastTime, barStep){
     const high=Math.max(...prevCandles.map(c=>c.high)), low=Math.min(...prevCandles.map(c=>c.low)), mid=(high+low)/2;
     const isCurrentDay = dayKey===todayKey;
     const x1=dayCandles[0].time;
-    const x2 = isCurrentDay ? (lastTime+LEVEL_EXTEND_BARS*barStep) : dayCandles[dayCandles.length-1].time;
+    const x2 = isCurrentDay ? (lastTime+(STATE.watchtower.pdpwExtendBars??LEVEL_EXTEND_BARS)*barStep) : dayCandles[dayCandles.length-1].time;
     const pdC=STATE.watchtower.pdColor||'#ffffff';
     wtLine(svg, x1, x2, high, pdC, 1, wtStyleToDash(STATE.watchtower.pdHlStyle||'solid'));
     wtLine(svg, x1, x2, low,  pdC, 1, wtStyleToDash(STATE.watchtower.pdHlStyle||'solid'));
@@ -13646,7 +13652,7 @@ function renderWtPrevWeek(svg, candles, dateKeys, lastTime, barStep){
     const high=Math.max(...prevCandles.map(c=>c.high)), low=Math.min(...prevCandles.map(c=>c.low)), mid=(high+low)/2;
     const isCurrentWeek = wk===curWeek;
     const x1=curCandles[0].time;
-    const x2 = isCurrentWeek ? (lastTime+LEVEL_EXTEND_BARS*barStep) : curCandles[curCandles.length-1].time;
+    const x2 = isCurrentWeek ? (lastTime+(STATE.watchtower.pdpwExtendBars??LEVEL_EXTEND_BARS)*barStep) : curCandles[curCandles.length-1].time;
     const pwC=STATE.watchtower.pwColor||'#c99cd0';
     wtLine(svg, x1, x2, high, pwC, 1, wtStyleToDash(STATE.watchtower.pwHlStyle||'solid'));
     wtLine(svg, x1, x2, low,  pwC, 1, wtStyleToDash(STATE.watchtower.pwHlStyle||'solid'));
