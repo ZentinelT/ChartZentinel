@@ -15240,7 +15240,10 @@ function fpImpulso(m5, i, side, nVelas){
     if(m5[k].low<mn) mn=m5[k].low; if(m5[k].high>mx) mx=m5[k].high; }
   const rng=sum/(i-lo+1);
   const abs = side==='short' ? (m5[i].close-mn) : (mx-m5[i].close);
-  return { rel: rng>0 ? abs/rng : 0, desde: lo };
+  // mn/mx se devuelven ademas para poder DIBUJAR la ventana con su propio
+  // maximo y minimo. Antes se dibujaba a la altura del hueco y quedaba
+  // siempre superpuesta con el, que no muestra nada.
+  return { rel: rng>0 ? abs/rng : 0, desde: lo, lo: mn, hi: mx };
 }
 
 function fpComputeSetups(m5, cfg){
@@ -15295,6 +15298,7 @@ function fpComputeSetups(m5, cfg){
       const base = { i, tTouch:m5[i].time, side, fvg:t.f, limite, sl, tp, slPts,
                      toque:t.toque, imp:imp.rel, umbral, pasa:imp.rel<=umbral,
                      impDesde:imp.desde, tImpDesde:m5[imp.desde].time,
+                     impLo:imp.lo, impHi:imp.hi,
                      tFin:m5[Math.min(i+cfg.velasEspera, m5.length-1)].time,
                      fill:null, tFill:null, oc:null, exitI:null, tExit:null, r:null };
 
@@ -15500,7 +15504,7 @@ function _fpComputeCalls(candles, lastTime){
     // la ventana de 12 velas que mide el impulso
     if (cfg.mostrarVentana){
       const tw1=wtNearestCandleTime(candles, s.tImpDesde), tw2=wtNearestCandleTime(candles, s.tTouch);
-      wtRect(svg, tw1, tw2+step, s.fvg.top, s.fvg.bottom, cfg.colorVentana, 1, 'none', N);
+      wtRect(svg, tw1, tw2+step, s.impHi, s.impLo, cfg.colorVentana, 1, 'none', N);
     }
     wtLabel(svg, wtNearestCandleTime(candles, s.tTouch),
             s.side==='short' ? s.fvg.top : s.fvg.bottom, _fpEtiqueta(s), col, N);
