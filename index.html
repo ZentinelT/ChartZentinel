@@ -5503,7 +5503,7 @@ const FVG_PULLBACK_DEFAULTS = {
   maxToques:2, velasEspera:6, velasImpulso:12,
   mostrarCortos:true, mostrarLargos:true,
   mostrarDescartados:false, mostrarNiveles:true, mostrarVentana:true,
-  maxSetups:12,
+  maxSetups:50,   // alcanza para los ~30 que pasan el filtro en 17 dias de M5
   colorHueco:'rgba(122,95,217,0.30)',
   colorOk:'rgba(62,207,142,1)', colorNo:'rgba(139,150,165,0.75)',
   colorEntrada:'rgba(79,143,247,1)', colorSl:'rgba(239,91,91,1)', colorTp:'rgba(62,207,142,1)',
@@ -12295,7 +12295,7 @@ function openIndicatorSettings(name) {
       <label class="wt-set-row"><span>Los que NO pasan el filtro</span><input type="checkbox" id="fp-mostrar-descartados" ${f.mostrarDescartados?'checked':''}></label>
       <label class="wt-set-row"><span>Entrada / stop / objetivo</span><input type="checkbox" id="fp-mostrar-niveles" ${f.mostrarNiveles?'checked':''}></label>
       <label class="wt-set-row"><span>Ventana del impulso</span><input type="checkbox" id="fp-mostrar-ventana" ${f.mostrarVentana?'checked':''}></label>
-      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos setups dibujar</span><input type="number" id="fp-max-setups" min="1" max="60" step="1" value="${f.maxSetups}" style="width:70px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos setups dibujar <span style="opacity:.55">(se dibujan los más nuevos)</span></span><input type="number" id="fp-max-setups" min="1" max="300" step="1" value="${f.maxSetups}" style="width:70px"></div>
     `;
   } else if (name === 'Manipulation Leg') {
     const ml = STATE.manipLeg;
@@ -12682,7 +12682,7 @@ function applyIndSettingsForm() {
     f.mostrarDescartados = g('fp-mostrar-descartados').checked;
     f.mostrarNiveles     = g('fp-mostrar-niveles').checked;
     f.mostrarVentana     = g('fp-mostrar-ventana').checked;
-    f.maxSetups    = Math.round(num('fp-max-setups', f.maxSetups, 1, 60));
+    f.maxSetups    = Math.round(num('fp-max-setups', f.maxSetups, 1, 300));
     saveFvgPullbackState();
     fpRecalc();   // cambiar umbral o stop cambia QUE setups pasan, no solo el dibujo
   } else if (_indSettingsTarget === 'Manipulation Leg') {
@@ -15156,13 +15156,26 @@ function _fpEmptyEntry(){ return { m5:[], setups:[], fetchedAt:0, pending:false 
 // fuente sin cambiar de simbolo reusaba las velas de la fuente anterior.
 function _fpKey(symbol){ return STATE.dataSource + '|' + symbol; }
 
-// Cuantas velas M5 pedir. Binance y Bybit cortan los pedidos en 1000 velas
-// (ver el Math.min(...,1000) en fetchOhlcvBinance/fetchOhlcvBybit) y lo
-// hacen en silencio: pedirles 1500 devuelve 1000 sin error. Pedir el tope
-// real de cada fuente evita creer que estas mirando mas historia de la que
-// hay. MT5 e Hyperliquid si dan las 1500.
+// Cuantas velas M5 pedir: el TOPE REAL de cada fuente, para leer toda la
+// historia que esa fuente puede dar y no una fraccion arbitraria.
+//
+//  - Binance y Bybit cortan en 1000 por pedido (ver el Math.min(...,1000)
+//    en sus fetchers) y lo hacen en SILENCIO: pedirles mas devuelve 1000
+//    sin error, y creias estar mirando mas historia de la que habia.
+//  - Hyperliquid corta en 5000 (~17 dias y 9 horas de M5). Verificado
+//    pidiendo 8000: devuelve 5000 y son las MAS NUEVAS — termina en el
+//    presente y recorta por el lado viejo, asi que pasarse es inofensivo.
+//    Ese tope es, justamente, por que el chart no muestra velas mas viejas.
+//  - MT5 no tiene tope de API (CopyRates pide lo que sea), pero el puente
+//    va por archivo con lock contra el terminal: ahi el limite practico es
+//    esa ida y vuelta, no la fuente. Queda en 1500, que es lo medido.
+//
+// Costo de subirlo: fpComputeSetups sobre 5000 velas tarda 19 ms. No es
+// el calculo lo que pesa, es el pedido.
 function _fpBars(){
-  return (STATE.dataSource==='binance' || STATE.dataSource==='bybit') ? 1000 : 1500;
+  if (STATE.dataSource==='binance' || STATE.dataSource==='bybit') return 1000;
+  if (STATE.dataSource==='hyperliquid') return 5000;
+  return 1500;
 }
 
 // M15 por reloj a partir de M5, guardando el indice M5 donde cierra cada
