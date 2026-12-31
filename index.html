@@ -5503,8 +5503,12 @@ const FVG_PULLBACK_DEFAULTS = {
   maxToques:2, velasEspera:6, velasImpulso:12,
   mostrarCortos:true, mostrarLargos:true,
   mostrarDescartados:false, mostrarNiveles:true, mostrarVentana:true,
+  mostrarSinEntrada:true, mostrarOcupadas:false,
   maxSetups:50,   // alcanza para los ~30 que pasan el filtro en 17 dias de M5
   colorHueco:'rgba(122,95,217,0.30)',
+  colorGanada:'rgba(62,207,142,1)', colorPerdida:'rgba(239,91,91,1)',
+  colorAbierta:'rgba(230,185,70,1)', colorSinEntrada:'rgba(139,150,165,0.70)',
+  colorOcupada:'rgba(139,150,165,0.38)',
   colorOk:'rgba(62,207,142,1)', colorNo:'rgba(139,150,165,0.75)',
   colorEntrada:'rgba(79,143,247,1)', colorSl:'rgba(239,91,91,1)', colorTp:'rgba(62,207,142,1)',
   colorVentana:'rgba(201,138,62,0.12)',
@@ -11823,7 +11827,8 @@ function renderIndicatorChips() {
     const chip = document.createElement('div');
     chip.className = 'ind-chip' + (hidden ? ' ind-chip-hidden' : '');
     chip.title = name + ' settings';
-    chip.innerHTML = `<span>${name}</span><button class="ind-eye-btn" title="${hidden ? 'Mostrar' : 'Ocultar'} ${name}">${hidden ? IND_EYE_OFF_SVG : IND_EYE_SVG}</button>${IND_GEAR_SVG}<button class="ind-close-btn" title="Remove ${name}">${IND_CLOSE_SVG}</button>`;
+    const tally = name==='FVG Pullback' ? '<span class="fp-tally" style="opacity:.85;margin-left:6px;font-variant-numeric:tabular-nums"></span>' : '';
+    chip.innerHTML = `<span>${name}</span>${tally}<button class="ind-eye-btn" title="${hidden ? 'Mostrar' : 'Ocultar'} ${name}">${hidden ? IND_EYE_OFF_SVG : IND_EYE_SVG}</button>${IND_GEAR_SVG}<button class="ind-close-btn" title="Remove ${name}">${IND_CLOSE_SVG}</button>`;
     chip.querySelector('.ind-eye-btn').addEventListener('click', (e) => { e.stopPropagation(); toggleIndicatorVisibility(name); });
     chip.querySelector('.ind-close-btn').addEventListener('click', (e) => { e.stopPropagation(); removeIndicator(name); });
     chip.addEventListener('click', () => openIndicatorSettings(name));
@@ -12293,6 +12298,8 @@ function openIndicatorSettings(name) {
       <label class="wt-set-row"><span>Ventas</span><input type="checkbox" id="fp-mostrar-cortos" ${f.mostrarCortos?'checked':''}></label>
       <label class="wt-set-row"><span>Compras</span><input type="checkbox" id="fp-mostrar-largos" ${f.mostrarLargos?'checked':''}></label>
       <label class="wt-set-row"><span>Los que NO pasan el filtro</span><input type="checkbox" id="fp-mostrar-descartados" ${f.mostrarDescartados?'checked':''}></label>
+      <label class="wt-set-row"><span>Órdenes que no llegaron a entrar</span><input type="checkbox" id="fp-mostrar-sin-entrada" ${f.mostrarSinEntrada?'checked':''}></label>
+      <label class="wt-set-row"><span>Salteadas por tener otra abierta</span><input type="checkbox" id="fp-mostrar-ocupadas" ${f.mostrarOcupadas?'checked':''}></label>
       <label class="wt-set-row"><span>Entrada / stop / objetivo</span><input type="checkbox" id="fp-mostrar-niveles" ${f.mostrarNiveles?'checked':''}></label>
       <label class="wt-set-row"><span>Ventana del impulso</span><input type="checkbox" id="fp-mostrar-ventana" ${f.mostrarVentana?'checked':''}></label>
       <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos setups dibujar <span style="opacity:.55">(se dibujan los más nuevos)</span></span><input type="number" id="fp-max-setups" min="1" max="300" step="1" value="${f.maxSetups}" style="width:70px"></div>
@@ -12680,6 +12687,8 @@ function applyIndSettingsForm() {
     f.mostrarCortos      = g('fp-mostrar-cortos').checked;
     f.mostrarLargos      = g('fp-mostrar-largos').checked;
     f.mostrarDescartados = g('fp-mostrar-descartados').checked;
+    f.mostrarSinEntrada  = g('fp-mostrar-sin-entrada').checked;
+    f.mostrarOcupadas    = g('fp-mostrar-ocupadas').checked;
     f.mostrarNiveles     = g('fp-mostrar-niveles').checked;
     f.mostrarVentana     = g('fp-mostrar-ventana').checked;
     f.maxSetups    = Math.round(num('fp-max-setups', f.maxSetups, 1, 300));
@@ -15238,44 +15247,116 @@ function fpComputeSetups(m5, cfg){
   if (m5.length < 60) return [];
   const trend=fpTrend(m5), fvgs=fpFindFvgs(fpBuildM15(m5));
   const out=[];
-  for (const f of fvgs){
-    const side = f.dir==='bull' ? 'long' : 'short';
-    const tdir = side==='long' ? 'up' : 'down';
-    const limite = f.dir==='bull' ? f.bottom : f.top;   // borde LEJANO
-    let dentro=false, n=0;
-    for (let i=f.availI;i<m5.length;i++){
-      const b=m5[i];
-      let esta;
-      if (f.dir==='bull'){ if (b.close<f.bottom) break; esta = b.low<=f.top; }
-      else               { if (b.close>f.top)    break; esta = b.high>=f.bottom; }
-      if (esta && !dentro && trend[i]===tdir){
-        n++;
-        if (n<=cfg.maxToques){
-          const imp=fpImpulso(m5,i,side,cfg.velasImpulso);
-          const umbral = side==='short' ? cfg.umbralCorto : cfg.umbralLargo;
-          const slPts  = side==='short' ? cfg.slCorto     : cfg.slLargo;
-          const sl = side==='long' ? limite-slPts : limite+slPts;
-          const tp = side==='long' ? limite+slPts*cfg.tpMult : limite-slPts*cfg.tpMult;
-          // la orden existe DESDE LA VELA SIGUIENTE al toque y muere a las
-          // cfg.velasEspera velas o cuando la tendencia se da vuelta
-          let fill=null, vive=0;
-          for (let k=i+1;k<Math.min(i+1+cfg.velasEspera,m5.length);k++){
-            vive=k-i;
-            if (trend[k]!==tdir) break;
-            if ((side==='long' && m5[k].low<=limite) || (side==='short' && m5[k].high>=limite)){ fill=k; break; }
-          }
-          out.push({ i, tTouch:b.time, side, fvg:f, limite, sl, tp, slPts,
-                     toque:n, imp:imp.rel, umbral, pasa:imp.rel<=umbral,
-                     impDesde:imp.desde, tImpDesde:m5[imp.desde].time,
-                     fill, tFill: fill!=null ? m5[fill].time : null,
-                     tFin: m5[Math.min(i+cfg.velasEspera, m5.length-1)].time });
+  // El motor del backtest corre los dos lados por SEPARADO, cada uno con su
+  // propia ocupacion: una compra y una venta SI pueden solaparse entre si.
+  for (const side of ['long','short']){
+    const tdir = side==='long'?'up':'down';
+    const dir  = side==='long'?'bull':'bear';
+
+    // 1) todos los toques validos de este lado
+    const ev=[];
+    for (const f of fvgs){
+      if (f.dir!==dir) continue;
+      const limite = dir==='bull' ? f.bottom : f.top;
+      let dentro=false, n=0;
+      for (let i=f.availI;i<m5.length;i++){
+        const b=m5[i];
+        let esta;
+        if (dir==='bull'){ if (b.close<f.bottom) break; esta = b.low<=f.top; }
+        else             { if (b.close>f.top)    break; esta = b.high>=f.bottom; }
+        if (esta && !dentro && trend[i]===tdir){
+          n++;
+          if (n<=cfg.maxToques) ev.push({i, limite, f, toque:n});
         }
+        dentro=esta;
       }
-      dentro=esta;
+    }
+
+    // 2) UN solo toque por vela: si dos huecos se tocan en la misma vela
+    //    gana el MAS NUEVO (mayor availI). Sin esto la misma vela generaba
+    //    dos operaciones, que es imposible en la realidad.
+    const best=new Map();
+    for (const e of ev){ const p=best.get(e.i); if (!p || e.f.availI>p.f.availI) best.set(e.i,e); }
+    const toques=[...best.values()].sort((a,b)=>a.i-b.i);
+
+    // 3) en orden, UNA operacion a la vez por lado. Ojo: el filtro de
+    //    impulso se aplica DESPUES, sobre las operaciones ya resueltas
+    //    (asi se midio el PF 1,42), de modo que una operacion descartada
+    //    por el filtro IGUAL ocupa el lugar. Replicarlo es la unica forma
+    //    de que lo que ves coincida con lo medido.
+    let busy=-1;
+    for (const t of toques){
+      const i=t.i, limite=t.limite;
+      const imp=fpImpulso(m5,i,side,cfg.velasImpulso);
+      const umbral = side==='short' ? cfg.umbralCorto : cfg.umbralLargo;
+      const slPts  = side==='short' ? cfg.slCorto     : cfg.slLargo;
+      const sl = side==='long' ? limite-slPts : limite+slPts;
+      const tp = side==='long' ? limite+slPts*cfg.tpMult : limite-slPts*cfg.tpMult;
+      const base = { i, tTouch:m5[i].time, side, fvg:t.f, limite, sl, tp, slPts,
+                     toque:t.toque, imp:imp.rel, umbral, pasa:imp.rel<=umbral,
+                     impDesde:imp.desde, tImpDesde:m5[imp.desde].time,
+                     tFin:m5[Math.min(i+cfg.velasEspera, m5.length-1)].time,
+                     fill:null, tFill:null, oc:null, exitI:null, tExit:null, r:null };
+
+      if (i<=busy){ out.push(Object.assign(base,{estado:'ocupada'})); continue; }
+
+      // la orden limite vive desde la vela SIGUIENTE al toque
+      let fill=null;
+      for (let k=i+1;k<Math.min(i+1+cfg.velasEspera,m5.length);k++){
+        if (trend[k]!==tdir) break;
+        if ((side==='long' && m5[k].low<=limite) || (side==='short' && m5[k].high>=limite)){ fill=k; break; }
+      }
+      if (fill===null){ out.push(Object.assign(base,{estado:'sinEntrada'})); continue; }
+      base.fill=fill; base.tFill=m5[fill].time;
+
+      // resultado. Regla PESIMISTA, igual que el backtest: si una vela toca
+      // el stop y el objetivo, se cuenta PERDIDA. Adentro de la vela no se
+      // sabe cual fue primero, y suponer lo favorable es exactamente como
+      // se inflan los resultados.
+      let oc=null, xi=null;
+      for (let k=fill;k<m5.length;k++){
+        const b=m5[k];
+        const pegaSl = side==='long' ? b.low<=sl  : b.high>=sl;
+        const pegaTp = side==='long' ? b.high>=tp : b.low<=tp;
+        if (pegaSl){ oc='sl'; xi=k; break; }
+        if (pegaTp){ oc='tp'; xi=k; break; }
+      }
+      if (oc===null){
+        // todavia corriendo en el borde derecho de los datos
+        out.push(Object.assign(base,{estado:'abierta'}));
+        busy=m5.length;
+        continue;
+      }
+      out.push(Object.assign(base,{ estado: oc==='tp'?'ganada':'perdida',
+                                    oc, exitI:xi, tExit:m5[xi].time,
+                                    r: oc==='tp' ? cfg.tpMult : -1 }));
+      busy=xi;
     }
   }
   out.sort((a,b)=>a.i-b.i);
   return out;
+}
+
+// Color por COMO TERMINO. Si no pasa el filtro de impulso manda el gris:
+// no es una operacion tuya, la ves solo para entender por que se descarto.
+function _fpColor(s, cfg){
+  if (!s.pasa) return cfg.colorNo;
+  if (s.estado==='ganada')     return cfg.colorGanada;
+  if (s.estado==='perdida')    return cfg.colorPerdida;
+  if (s.estado==='abierta')    return cfg.colorAbierta;
+  if (s.estado==='sinEntrada') return cfg.colorSinEntrada;
+  return cfg.colorOcupada;
+}
+function _fpNum(x,d){ return x.toFixed(d).replace('.',','); }
+function _fpEtiqueta(s){
+  const imp = _fpNum(s.imp,2)+'×';
+  let cab;
+  if (s.estado==='ganada')          cab = '+'+_fpNum(s.r,2)+'R';
+  else if (s.estado==='perdida')    cab = '−1,00R';
+  else if (s.estado==='abierta')    cab = 'abierta';
+  else if (s.estado==='sinEntrada') cab = 'sin entrada';
+  else                              cab = 'ocupada';
+  return (s.pasa ? '' : 'filtrada · ') + cab + ' · ' + imp;
 }
 
 async function fpEnsureData(key, symbol){
@@ -15359,6 +15440,23 @@ function fpRecalc(){
   if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
 }
 
+// Resumen de lo que hay dibujado, en el chip de la leyenda. Cuenta SOLO
+// las que fueron operacion de verdad (entraron y pasaron el filtro): es la
+// cuenta que se puede comparar con el backtest.
+function _fpActualizarResumen(lista){
+  const els=document.querySelectorAll('.fp-tally');
+  if (!els.length) return;
+  const ops=lista.filter(s=>s.pasa && (s.estado==='ganada'||s.estado==='perdida'));
+  const g=ops.filter(s=>s.estado==='ganada').length, pr=ops.length-g;
+  const R=ops.reduce((a,s)=>a+s.r,0);
+  const txt = ops.length
+    ? g+'G / '+pr+'P · '+(R>=0?'+':'−')+_fpNum(Math.abs(R),1)+'R'
+    : 'sin operaciones';
+  els.forEach(e=>{ e.textContent=txt;
+    e.style.color = !ops.length ? 'var(--text-dim)'
+                  : (R>=0 ? 'rgba(62,207,142,1)' : 'rgba(239,91,91,1)'); });
+}
+
 let _fpScratchSvg=null, _fpDrawCache=null;
 function _fpComputeCalls(candles, lastTime){
   const cfg=STATE.fvgPullback, data=fpGetData(STATE.symbol);
@@ -15373,14 +15471,27 @@ function _fpComputeCalls(candles, lastTime){
   const step = candles.length>1 ? candles[1].time-candles[0].time : 300;
   let lista = data.setups.filter(s =>
       (s.side==='short'?cfg.mostrarCortos:cfg.mostrarLargos) &&
-      (s.pasa || cfg.mostrarDescartados));
+      (s.pasa || cfg.mostrarDescartados) &&
+      (s.estado!=='sinEntrada' || cfg.mostrarSinEntrada) &&
+      (s.estado!=='ocupada'    || cfg.mostrarOcupadas));
+  // No dibujar lo que el chart todavia no tiene cargado. El indicador lee
+  // mucha mas historia que las velas que hay en pantalla (5000 M5 contra
+  // las que trajo el scroll), y wtNearestCandleTime aplasta cualquier
+  // tiempo anterior contra la PRIMERA vela: el hueco y su caja terminaban
+  // dibujados como bloques gigantes pegados al borde izquierdo, a precios
+  // que no tienen nada que ver con lo que se esta mirando.
+  const tPrimera = candles[0].time, tUltima = candles[candles.length-1].time;
+  lista = lista.filter(s => (s.tExit!=null?s.tExit:s.tFin) >= tPrimera && s.fvg.t0 <= tUltima);
   lista = lista.slice(-cfg.maxSetups);
 
   lista.forEach(s=>{
-    const col = s.pasa ? cfg.colorOk : cfg.colorNo;
+    const col = _fpColor(s, cfg);
     const t1 = wtNearestCandleTime(candles, s.fvg.t0);
-    const tEnd = wtNearestCandleTime(candles, s.tFin);
-    const t2 = Math.max(tEnd, t1+step);
+    // Hasta donde se dibuja: si la operacion entro, hasta que SALIO (ahi
+    // esta la respuesta de como termino). Si no entro, hasta que vencio
+    // la orden.
+    const tCierre = s.tExit!=null ? s.tExit : s.tFin;
+    const t2 = Math.max(wtNearestCandleTime(candles, tCierre), t1+step);
     // el hueco
     wtRect(svg, t1, t2, s.fvg.top, s.fvg.bottom, cfg.colorHueco, 1, 'none', N);
     // la ventana de 12 velas que mide el impulso
@@ -15388,19 +15499,25 @@ function _fpComputeCalls(candles, lastTime){
       const tw1=wtNearestCandleTime(candles, s.tImpDesde), tw2=wtNearestCandleTime(candles, s.tTouch);
       wtRect(svg, tw1, tw2+step, s.fvg.top, s.fvg.bottom, cfg.colorVentana, 1, 'none', N);
     }
-    // etiqueta con el numero ya resuelto
-    const txt = (s.pasa?'✓ ':'✗ ') + s.imp.toFixed(2).replace('.',',') + '× / ' +
-                s.umbral.toFixed(2).replace('.',',') + '×';
     wtLabel(svg, wtNearestCandleTime(candles, s.tTouch),
-            s.side==='short' ? s.fvg.top : s.fvg.bottom, txt, col, N);
-    // niveles solo de los que pasan el filtro
-    if (s.pasa && cfg.mostrarNiveles){
-      const tl1=wtNearestCandleTime(candles, s.tTouch);
+            s.side==='short' ? s.fvg.top : s.fvg.bottom, _fpEtiqueta(s), col, N);
+    // Niveles: solo de las que realmente fueron operacion (pasaron el
+    // filtro Y entraron). Dibujar un stop y un objetivo de una orden que
+    // nunca se ejecuto es confundir una intencion con una operacion.
+    if (s.pasa && cfg.mostrarNiveles && s.fill!=null){
+      const tl1=wtNearestCandleTime(candles, s.tFill);
       wtLine(svg, tl1, t2, s.limite, cfg.colorEntrada, 1, '',    N);
       wtLine(svg, tl1, t2, s.sl,     cfg.colorSl,      1, '4,3', N);
       wtLine(svg, tl1, t2, s.tp,     cfg.colorTp,      1, '4,3', N);
+      // la linea del resultado, gruesa: de la entrada a la salida, a la
+      // altura del nivel que efectivamente se toco
+      if (s.oc){
+        wtLine(svg, tl1, t2, s.oc==='tp'?s.tp:s.sl, col, 2, '', N);
+      }
     }
   });
+
+  _fpActualizarResumen(lista);
 
   const calls=_wtRecordBuf; _wtRecordBuf=null;
   while (svg.firstChild) svg.removeChild(svg.firstChild);
