@@ -15356,7 +15356,10 @@ function _fpEtiqueta(s){
   else if (s.estado==='abierta')    cab = 'abierta';
   else if (s.estado==='sinEntrada') cab = 'sin entrada';
   else                              cab = 'ocupada';
-  return (s.pasa ? '' : 'filtrada · ') + cab + ' · ' + imp;
+  // El lado va SIEMPRE adelante: sin eso no se puede saber de un vistazo
+  // si una caja verde fue una compra que subio o una venta que bajo.
+  const lado = s.side==='short' ? 'venta' : 'compra';
+  return (s.pasa ? '' : 'filtrada · ') + lado + ' ' + cab + ' · ' + imp;
 }
 
 async function fpEnsureData(key, symbol){
@@ -15506,13 +15509,17 @@ function _fpComputeCalls(candles, lastTime){
     // nunca se ejecuto es confundir una intencion con una operacion.
     if (s.pasa && cfg.mostrarNiveles && s.fill!=null){
       const tl1=wtNearestCandleTime(candles, s.tFill);
-      wtLine(svg, tl1, t2, s.limite, cfg.colorEntrada, 1, '',    N);
-      wtLine(svg, tl1, t2, s.sl,     cfg.colorSl,      1, '4,3', N);
-      wtLine(svg, tl1, t2, s.tp,     cfg.colorTp,      1, '4,3', N);
-      // la linea del resultado, gruesa: de la entrada a la salida, a la
-      // altura del nivel que efectivamente se toco
+      // Muchas operaciones entran y salen EN LA MISMA VELA (el objetivo es
+      // 0,75x el stop, chico): ahi la linea mediria cero pixeles de ancho
+      // y no se veia NADA — ni entrada, ni stop, ni objetivo. Darles un
+      // ancho minimo de 3 velas es lo unico que las hace visibles.
+      const tl2 = Math.max(t2, tl1 + step*3);
+      wtLine(svg, tl1, tl2, s.limite, cfg.colorEntrada, 1, '',    N);
+      wtLine(svg, tl1, tl2, s.sl,     cfg.colorSl,      1, '4,3', N);
+      wtLine(svg, tl1, tl2, s.tp,     cfg.colorTp,      1, '4,3', N);
+      // la linea del resultado, gruesa, a la altura del nivel que se toco
       if (s.oc){
-        wtLine(svg, tl1, t2, s.oc==='tp'?s.tp:s.sl, col, 2, '', N);
+        wtLine(svg, tl1, tl2, s.oc==='tp'?s.tp:s.sl, col, 2, '', N);
       }
     }
   });
