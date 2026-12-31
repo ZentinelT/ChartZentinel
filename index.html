@@ -5504,11 +5504,13 @@ const FVG_PULLBACK_DEFAULTS = {
   mostrarCortos:true, mostrarLargos:true,
   mostrarDescartados:false, mostrarNiveles:true, mostrarVentana:true,
   mostrarSinEntrada:true, mostrarOcupadas:false,
+  mostrarArmados:true, maxArmados:6,
   maxSetups:50,   // alcanza para los ~30 que pasan el filtro en 17 dias de M5
   colorHueco:'rgba(122,95,217,0.30)',
   colorGanada:'rgba(62,207,142,1)', colorPerdida:'rgba(239,91,91,1)',
   colorAbierta:'rgba(230,185,70,1)', colorSinEntrada:'rgba(139,150,165,0.70)',
   colorOcupada:'rgba(139,150,165,0.38)',
+  colorArmado:'rgba(230,185,70,1)', colorArmadoSinTend:'rgba(139,150,165,0.75)',
   colorOk:'rgba(62,207,142,1)', colorNo:'rgba(139,150,165,0.75)',
   colorEntrada:'rgba(79,143,247,1)', colorSl:'rgba(239,91,91,1)', colorTp:'rgba(62,207,142,1)',
   colorVentana:'rgba(201,138,62,0.12)',
@@ -12302,6 +12304,8 @@ function openIndicatorSettings(name) {
       <label class="wt-set-row"><span>Salteadas por tener otra abierta</span><input type="checkbox" id="fp-mostrar-ocupadas" ${f.mostrarOcupadas?'checked':''}></label>
       <label class="wt-set-row"><span>Entrada / stop / objetivo</span><input type="checkbox" id="fp-mostrar-niveles" ${f.mostrarNiveles?'checked':''}></label>
       <label class="wt-set-row"><span>Ventana del impulso</span><input type="checkbox" id="fp-mostrar-ventana" ${f.mostrarVentana?'checked':''}></label>
+      <label class="wt-set-row"><span>Huecos armados <span style="opacity:.55">(vivos, sin gatillar)</span></span><input type="checkbox" id="fp-mostrar-armados" ${f.mostrarArmados?'checked':''}></label>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos armados <span style="opacity:.55">(los más cerca del precio)</span></span><input type="number" id="fp-max-armados" min="1" max="30" step="1" value="${f.maxArmados}" style="width:70px"></div>
       <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos setups dibujar <span style="opacity:.55">(se dibujan los más nuevos)</span></span><input type="number" id="fp-max-setups" min="1" max="300" step="1" value="${f.maxSetups}" style="width:70px"></div>
     `;
   } else if (name === 'Manipulation Leg') {
@@ -12691,6 +12695,8 @@ function applyIndSettingsForm() {
     f.mostrarOcupadas    = g('fp-mostrar-ocupadas').checked;
     f.mostrarNiveles     = g('fp-mostrar-niveles').checked;
     f.mostrarVentana     = g('fp-mostrar-ventana').checked;
+    f.mostrarArmados     = g('fp-mostrar-armados').checked;
+    f.maxArmados   = Math.round(num('fp-max-armados', f.maxArmados, 1, 30));
     f.maxSetups    = Math.round(num('fp-max-setups', f.maxSetups, 1, 300));
     saveFvgPullbackState();
     fpRecalc();   // cambiar umbral o stop cambia QUE setups pasan, no solo el dibujo
@@ -15157,7 +15163,7 @@ const FP_REFRESH_MS = 5*60*1000;
 let _fpCache = {};
 const _fpReplayCache = {};  // ver fpGetData — una entrada por clave, atada al cutTime del replay
 const _fpReplayTimers = {}; // debounce por clave, mismo motivo que _snFvgReplayTimers
-function _fpEmptyEntry(){ return { m5:[], setups:[], fetchedAt:0, pending:false }; }
+function _fpEmptyEntry(){ return { m5:[], setups:[], armados:[], fetchedAt:0, pending:false }; }
 
 // La clave del cache lleva la FUENTE, no solo el simbolo: "BTCUSDT" en
 // Binance y en Bybit son dos series distintas (y "NQ" del puente MT5 no
@@ -15341,6 +15347,48 @@ function fpComputeSetups(m5, cfg){
   return out;
 }
 
+// ── HUECOS ARMADOS ────────────────────────────────────────
+// Lo de arriba es historia: un setup existe recien DESPUES del toque. Para
+// operar en vivo hace falta lo contrario — el hueco que sigue VIVO y
+// todavia no se gatillo, con sus precios ya calculados. Los cuatro se
+// conocen desde que cierra la tercera vela M15: disparo (borde cercano),
+// limite (borde lejano, donde va la orden), stop y objetivo. Lo unico que
+// falta es que el precio llegue, y el impulso, que se mide recien en la
+// vela del toque.
+function fpArmados(m5, cfg){
+  const n=m5.length;
+  if (n<60) return [];
+  const trend=fpTrend(m5), fvgs=fpFindFvgs(fpBuildM15(m5));
+  const tendAhora=trend[n-1], precio=m5[n-1].close, out=[];
+  for (const f of fvgs){
+    if (f.availI>=n) continue;
+    const side = f.dir==='bull' ? 'long' : 'short';
+    const tdir = side==='long' ? 'up' : 'down';
+    let muerto=false, dentro=false, toques=0;
+    for (let i=f.availI;i<n;i++){
+      const b=m5[i];
+      let esta;
+      if (f.dir==='bull'){ if (b.close<f.bottom){ muerto=true; break; } esta=b.low<=f.top; }
+      else               { if (b.close>f.top){    muerto=true; break; } esta=b.high>=f.bottom; }
+      if (esta && !dentro && trend[i]===tdir) toques++;
+      dentro=esta;
+    }
+    if (muerto) continue;                 // cerro mas alla del borde lejano
+    if (toques>=cfg.maxToques) continue;  // ya gasto sus toques
+    const limite  = f.dir==='bull' ? f.bottom : f.top;
+    const disparo = f.dir==='bull' ? f.top    : f.bottom;
+    const slPts   = side==='short' ? cfg.slCorto : cfg.slLargo;
+    out.push({ side, fvg:f, disparo, limite, slPts,
+               sl: side==='long' ? limite-slPts : limite+slPts,
+               tp: side==='long' ? limite+slPts*cfg.tpMult : limite-slPts*cfg.tpMult,
+               toquesUsados:toques, tendenciaOk:tendAhora===tdir, dentroAhora:dentro,
+               tNace:m5[f.availI].time });
+  }
+  // los mas cerca del precio primero: son los que pueden gatillar antes
+  out.sort((a,b)=>Math.abs(a.disparo-precio)-Math.abs(b.disparo-precio));
+  return out;
+}
+
 // Color por COMO TERMINO. Si no pasa el filtro de impulso manda el gris:
 // no es una operacion tuya, la ves solo para entender por que se descarto.
 function _fpColor(s, cfg){
@@ -15366,11 +15414,20 @@ function _fpEtiqueta(s){
   return (s.pasa ? '' : 'filtrada · ') + lado + ' ' + cab + ' · ' + imp;
 }
 
+// Las dos lecturas salen de las mismas velas: la historia resuelta y los
+// huecos que siguen vivos. Un solo lugar para no recalcular una y olvidar
+// la otra.
+function _fpCalcular(entry){
+  const cfg=STATE.fvgPullback;
+  entry.setups  = entry.m5.length ? fpComputeSetups(entry.m5, cfg) : [];
+  entry.armados = entry.m5.length ? fpArmados(entry.m5, cfg) : [];
+}
+
 async function fpEnsureData(key, symbol){
   const entry=_fpCache[key];
   const m5 = await snFetchTf(symbol, '5min', _fpBars());
   if (m5) entry.m5 = m5;
-  entry.setups = entry.m5.length ? fpComputeSetups(entry.m5, STATE.fvgPullback) : [];
+  _fpCalcular(entry);
   entry.fetchedAt = Date.now();
   entry.pending = false;
   if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
@@ -15389,7 +15446,7 @@ async function fpEnsureDataReplay(symbol, cutTime, entry, targetBucket){
   // confirmar un fractal de tendencia una vela antes de tiempo — fpTrend
   // sella el swing de k mirando k+1, y ese k+1 seria la vela invisible.
   entry.m5 = (m5 || []).filter(b => b.time < cutTime);
-  entry.setups = entry.m5.length ? fpComputeSetups(entry.m5, STATE.fvgPullback) : [];
+  _fpCalcular(entry);
   entry.fetchedAt = Date.now();
   entry.pending = false;
   if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
@@ -15441,7 +15498,7 @@ function fpRecalc(){
   [_fpCache, _fpReplayCache].forEach(cache=>{
     Object.keys(cache).forEach(k=>{
       const e=cache[k];
-      if (e && e.m5.length) e.setups = fpComputeSetups(e.m5, STATE.fvgPullback);
+      if (e && e.m5.length) _fpCalcular(e);
     });
   });
   if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
@@ -15450,15 +15507,20 @@ function fpRecalc(){
 // Resumen de lo que hay dibujado, en el chip de la leyenda. Cuenta SOLO
 // las que fueron operacion de verdad (entraron y pasaron el filtro): es la
 // cuenta que se puede comparar con el backtest.
-function _fpActualizarResumen(lista){
+function _fpActualizarResumen(lista, armados){
   const els=document.querySelectorAll('.fp-tally');
   if (!els.length) return;
   const ops=lista.filter(s=>s.pasa && (s.estado==='ganada'||s.estado==='perdida'));
   const g=ops.filter(s=>s.estado==='ganada').length, pr=ops.length-g;
   const R=ops.reduce((a,s)=>a+s.r,0);
-  const txt = ops.length
+  const hist = ops.length
     ? g+'G / '+pr+'P · '+(R>=0?'+':'−')+_fpNum(Math.abs(R),1)+'R'
     : 'sin operaciones';
+  // Los armados son lo unico que mira hacia adelante: van aparte y
+  // contados solo los que ya tienen la tendencia a favor, que son los que
+  // pueden gatillar en la proxima vela.
+  const listos=(armados||[]).filter(a=>a.tendenciaOk).length;
+  const txt = hist + (armados && armados.length ? '  ·  ' + listos + '/' + armados.length + ' armados' : '');
   els.forEach(e=>{ e.textContent=txt;
     e.style.color = !ops.length ? 'var(--text-dim)'
                   : (R>=0 ? 'rgba(62,207,142,1)' : 'rgba(239,91,91,1)'); });
@@ -15528,7 +15590,36 @@ function _fpComputeCalls(candles, lastTime){
     }
   });
 
-  _fpActualizarResumen(lista);
+  // ── los huecos ARMADOS, extendidos hasta el borde derecho ──
+  if (cfg.mostrarArmados){
+    const tFin = tUltima + LEVEL_EXTEND_BARS*step;
+    (data.armados||[])
+      .filter(a => a.side==='short' ? cfg.mostrarCortos : cfg.mostrarLargos)
+      .slice(0, cfg.maxArmados)
+      .forEach(a=>{
+        const colA = a.tendenciaOk ? cfg.colorArmado : cfg.colorArmadoSinTend;
+        const t1 = wtNearestCandleTime(candles, a.fvg.t0);
+        wtRect(svg, t1, tFin, a.fvg.top, a.fvg.bottom, cfg.colorHueco, 1, colA, N);
+        // disparo: donde tiene que llegar el precio para que haya decision
+        wtLine(svg, t1, tFin, a.disparo, colA, 1, '2,3', N);
+        // limite: donde iria la orden. Stop y objetivo solo si la tendencia
+        // YA acompana — si no, todavia no hay nada que ordenar y dibujar
+        // tres niveles mas es ruido.
+        wtLine(svg, t1, tFin, a.limite, colA, 2, '', N);
+        if (a.tendenciaOk){
+          wtLine(svg, t1, tFin, a.sl, cfg.colorSl, 1, '1,4', N);
+          wtLine(svg, t1, tFin, a.tp, cfg.colorTp, 1, '1,4', N);
+        }
+        const falta = a.tendenciaOk ? (a.dentroAhora ? ' · adentro AHORA' : '') : ' · falta tendencia';
+        const n2 = a.toquesUsados ? ' · toque '+(a.toquesUsados+1) : '';
+        // La etiqueta se ancla ADENTRO del plot, no en la ultima vela: desde
+        // ahi crece hacia la derecha y terminaba tapada por el eje de precio.
+        wtLabel(svg, candles[Math.max(0,candles.length-18)].time, a.disparo,
+                'ARMADO ' + (a.side==='short'?'venta':'compra') + falta + n2, colA, N);
+      });
+  }
+
+  _fpActualizarResumen(lista, data.armados||[]);
 
   const calls=_wtRecordBuf; _wtRecordBuf=null;
   while (svg.firstChild) svg.removeChild(svg.firstChild);
