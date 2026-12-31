@@ -5492,6 +5492,25 @@ const FVG_MULTI_TF_DEFAULTS = {
 };
 
 // ══════════════════════════════════════════════════════════
+//  FVG PULLBACK — defaults (la estrategia validada del usuario). Tiene que
+//  vivir ACA, con el resto de los *_DEFAULTS, porque STATE los lee al
+//  construirse unos cientos de lineas mas abajo; el cuerpo del indicador
+//  (funciones + primitive) sigue estando junto a los otros indicadores.
+const FVG_PULLBACK_DEFAULTS = {
+  enabled:false,
+  umbralCorto:1.23, umbralLargo:1.04,   // percentil 15 / 10 del desarrollo
+  slCorto:20, slLargo:15, tpMult:0.75,  // puntos de NQ; objetivo 0.75x el stop
+  maxToques:2, velasEspera:6, velasImpulso:12,
+  mostrarCortos:true, mostrarLargos:true,
+  mostrarDescartados:false, mostrarNiveles:true, mostrarVentana:true,
+  maxSetups:12,
+  colorHueco:'rgba(122,95,217,0.30)',
+  colorOk:'rgba(62,207,142,1)', colorNo:'rgba(139,150,165,0.75)',
+  colorEntrada:'rgba(79,143,247,1)', colorSl:'rgba(239,91,91,1)', colorTp:'rgba(62,207,142,1)',
+  colorVentana:'rgba(201,138,62,0.12)',
+};
+
+// ══════════════════════════════════════════════════════════
 //  MANIPULATION LEG ZENTINEL — defaults. HTF correlativo (useAuto) o
 //  manual (htfManual) — ver MANIP_LEG_HTF_MAP/mlHtfCfg más abajo, misma
 //  idea que SNIPER_HTF_MAP pero con la tabla EXACTA del switch del Pine
@@ -5560,6 +5579,7 @@ const STATE = {
   fractalModel: Object.assign({}, FRACTAL_MODEL_DEFAULTS, JSON.parse(lsGet(lsKey('td_fractal_model')) || '{}')),
   statMap2: Object.assign({}, STAT_MAP_2_DEFAULTS, JSON.parse(lsGet(lsKey('td_stat_map2')) || '{}')),
   fvgMultiTf: Object.assign({}, FVG_MULTI_TF_DEFAULTS, JSON.parse(lsGet(lsKey('td_fvg_multitf')) || '{}')),
+  fvgPullback: Object.assign({}, FVG_PULLBACK_DEFAULTS, JSON.parse(lsGet(lsKey('td_fvg_pullback')) || '{}')),
   manipLeg: Object.assign({}, MANIP_LEG_DEFAULTS, JSON.parse(lsGet(lsKey('td_manip_leg')) || '{}')),
   chartSettings: Object.assign({}, CHART_SETTINGS_DEFAULTS, JSON.parse(lsGet(lsKey('td_chart_settings')) || '{}')),
   indicatorStyles: JSON.parse(lsGet(lsKey('td_ind_styles')) || '{}'),
@@ -5594,6 +5614,7 @@ STATE.sweeps.enabled = STATE.indicators.includes('Sweeps');
 STATE.fractalModel.enabled = STATE.indicators.includes('Fractal Model');
 STATE.statMap2.enabled = STATE.indicators.includes('Stat Map 2');
 STATE.fvgMultiTf.enabled = STATE.indicators.includes('FVG Multi TF');
+STATE.fvgPullback.enabled = STATE.indicators.includes('FVG Pullback');
 STATE.manipLeg.enabled = STATE.indicators.includes('Manipulation Leg');
 STATE.footprintVP.enabled = STATE.indicators.includes('Footprint Volume Profile');
 function saveWatchtowerState(){ lsSet(lsKey('td_watchtower'), JSON.stringify(STATE.watchtower)); }
@@ -5603,6 +5624,7 @@ function saveSweepsState(){ lsSet(lsKey('td_sweeps'), JSON.stringify(STATE.sweep
 function saveFootprintVPState(){ lsSet(lsKey('td_footprint_vp'), JSON.stringify(STATE.footprintVP)); }
 function saveStatMap2State(){ lsSet(lsKey('td_stat_map2'), JSON.stringify(STATE.statMap2)); }
 function saveFvgMultiTfState(){ lsSet(lsKey('td_fvg_multitf'), JSON.stringify(STATE.fvgMultiTf)); }
+function saveFvgPullbackState(){ lsSet(lsKey('td_fvg_pullback'), JSON.stringify(STATE.fvgPullback)); }
 function saveManipLegState(){ lsSet(lsKey('td_manip_leg'), JSON.stringify(STATE.manipLeg)); }
 function saveHiddenIndicatorsState(){ lsSet(lsKey('td_ind_hidden'), JSON.stringify(STATE.hiddenIndicators)); }
 function isIndicatorHidden(name){ return STATE.hiddenIndicators.includes(name); }
@@ -5617,6 +5639,7 @@ function toggleIndicatorVisibility(name){
   else if (name === 'Fractal Model') { if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
   else if (name === 'Stat Map 2') { if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
   else if (name === 'FVG Multi TF') { if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+  else if (name === 'FVG Pullback') { if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate(); }
   else if (name === 'Manipulation Leg') { if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
   else if (name === 'Footprint Volume Profile') { if (window._fvpCanvasRequestUpdate) window._fvpCanvasRequestUpdate(); }
   else if (name === 'RSI') renderRsi();
@@ -5659,6 +5682,7 @@ const IND_COMPLEX_STATE_KEY = {
   'Fractal Model': 'fractalModel',
   'Stat Map 2': 'statMap2',
   'FVG Multi TF': 'fvgMultiTf',
+  'FVG Pullback': 'fvgPullback',
   'Manipulation Leg': 'manipLeg',
   'Footprint Volume Profile': 'footprintVP',
 };
@@ -5673,6 +5697,7 @@ function getIndSettingsObject(name){
   if (name === 'Fractal Model') return STATE.fractalModel;
   if (name === 'Stat Map 2') return STATE.statMap2;
   if (name === 'FVG Multi TF') return STATE.fvgMultiTf;
+  if (name === 'FVG Pullback') return STATE.fvgPullback;
   if (name === 'Manipulation Leg') return STATE.manipLeg;
   if (name === 'Footprint Volume Profile') return STATE.footprintVP;
   if (name === 'RSI') return getRsiSettings();
@@ -5705,6 +5730,10 @@ function setIndSettingsObject(name, obj){
     STATE.fvgMultiTf = Object.assign({}, FVG_MULTI_TF_DEFAULTS, obj, { enabled: STATE.fvgMultiTf.enabled });
     saveFvgMultiTfState();
     if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate();
+  } else if (name === 'FVG Pullback') {
+    STATE.fvgPullback = Object.assign({}, FVG_PULLBACK_DEFAULTS, obj, { enabled: STATE.fvgPullback.enabled });
+    saveFvgPullbackState();
+    fpRecalc();
   } else if (name === 'Manipulation Leg') {
     STATE.manipLeg = Object.assign({}, MANIP_LEG_DEFAULTS, obj, { enabled: STATE.manipLeg.enabled });
     saveManipLegState();
@@ -11660,6 +11689,7 @@ const INDICATOR_DEFS = [
   { name:'Fractal Model', desc:'HTF sweep + C2/C3/C4 + CISD + Early CISD (FM°)', color:'#3d8bfd', custom:true },
   { name:'Stat Map 2', desc:'Port del OHLC StatMap Multi-Timeframe — 4 TFs configurables con niveles Manip/Dist/AvgHL', color:'#aa44ff', custom:true },
   { name:'FVG Multi TF', desc:'Fair Value Gaps en el TF actual + M3/M5/M15/M30/H1/H4/D, con niveles internos 0.25/0.50/0.75 en los HTF', color:'#ffb300', custom:true },
+  { name:'FVG Pullback', desc:'La estrategia validada: hueco M15 + tendencia M5 + filtro de impulso de entrada — calcula el número del impulso y marca entrada, stop y objetivo', color:'#3ecf8e', custom:true },
   { name:'Manipulation Leg', desc:'Divide cada vela HTF (auto o manual) en fase de Manipulación (mecha contraria) y Distribución (expansión real), con tabla de stats de la tesis', color:'#e0527a', custom:true },
   { name:'Footprint Volume Profile', desc:'Footprint con bid/ask reales de Hyperliquid XYZ100 (perp Nasdaq-100): cajas compra/venta por nivel de precio dentro de cada vela, POC y delta — puerto del indicador Pine "Footprint Volume Profile"', color:'#4fc3f7', custom:true },
 ];
@@ -11703,6 +11733,7 @@ function applyIndicatorsList(selected) {
       else if(name==='Fractal Model'){ STATE.fractalModel.enabled=false; saveFractalModelState(); if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
       else if(name==='Stat Map 2'){ STATE.statMap2.enabled=false; saveStatMap2State(); if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
       else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=false; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+      else if(name==='FVG Pullback'){ STATE.fvgPullback.enabled=false; saveFvgPullbackState(); if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate(); }
       else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=false; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
       else if(name==='Footprint Volume Profile'){ STATE.footprintVP.enabled=false; saveFootprintVPState(); _fvpSyncSubscription(); }
       else if(name==='RSI'){ destroyRsiChart(); }
@@ -11748,6 +11779,7 @@ function addIndicatorSeries(name) {
     else if(name==='Fractal Model'){ STATE.fractalModel.enabled=true; saveFractalModelState(); if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
     else if(name==='Stat Map 2'){ STATE.statMap2.enabled=true; saveStatMap2State(); if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
     else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=true; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+    else if(name==='FVG Pullback'){ STATE.fvgPullback.enabled=true; saveFvgPullbackState(); if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate(); }
     else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=true; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
     else if(name==='Footprint Volume Profile'){ STATE.footprintVP.enabled=true; saveFootprintVPState(); _fvpSyncSubscription(); }
     else if(name==='RSI'){ renderRsi(); }
@@ -12241,6 +12273,30 @@ function openIndicatorSettings(name) {
       <div class="wt-set-row" style="gap:8px"><span style="flex:1">Color bear</span><input type="color" id="fmtf-${d.key}-bear-color" value="${be.hex}"><input type="number" id="fmtf-${d.key}-bear-color-tr" min="0" max="100" step="1" value="${be.transparency}" style="width:48px" title="Transparency %"></div>`;
     });
     body.innerHTML = html;
+  } else if (name === 'FVG Pullback') {
+    const f = STATE.fvgPullback;
+    body.innerHTML = `
+      <div class="wt-set-row" style="border-bottom:none;color:var(--text-dim);font-size:11px;text-transform:uppercase">Filtro de impulso</div>
+      <div class="wt-set-row" style="border-bottom:none;color:var(--text-dim);font-size:10.5px;line-height:1.45;padding-bottom:8px">Se opera solo si el impulso hacia el hueco queda POR DEBAJO del umbral. Del backtest sobre NQ: 1,23 en ventas y 1,04 en compras.</div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Umbral ventas</span><input type="number" id="fp-umbral-corto" min="0.1" max="5" step="0.01" value="${f.umbralCorto}" style="width:70px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Umbral compras</span><input type="number" id="fp-umbral-largo" min="0.1" max="5" step="0.01" value="${f.umbralLargo}" style="width:70px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Velas que mide</span><input type="number" id="fp-velas-impulso" min="3" max="50" step="1" value="${f.velasImpulso}" style="width:70px"></div>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Riesgo (puntos del instrumento)</div>
+      <div class="wt-set-row" style="border-bottom:none;color:var(--text-dim);font-size:10.5px;line-height:1.45;padding-bottom:8px">OJO: 20 y 15 son los del Nasdaq. En el S&amp;P son 4,25 y 3,25. Ajustarlos a cada instrumento o los niveles no significan nada.</div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Stop ventas</span><input type="number" id="fp-sl-corto" min="0.25" step="0.25" value="${f.slCorto}" style="width:70px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Stop compras</span><input type="number" id="fp-sl-largo" min="0.25" step="0.25" value="${f.slLargo}" style="width:70px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Objetivo (x el stop)</span><input type="number" id="fp-tp-mult" min="0.1" max="10" step="0.05" value="${f.tpMult}" style="width:70px"></div>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Reglas del setup</div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Toques por hueco</span><input type="number" id="fp-max-toques" min="1" max="10" step="1" value="${f.maxToques}" style="width:70px"></div>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Velas que vive la orden</span><input type="number" id="fp-velas-espera" min="1" max="50" step="1" value="${f.velasEspera}" style="width:70px"></div>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Qué mostrar</div>
+      <label class="wt-set-row"><span>Ventas</span><input type="checkbox" id="fp-mostrar-cortos" ${f.mostrarCortos?'checked':''}></label>
+      <label class="wt-set-row"><span>Compras</span><input type="checkbox" id="fp-mostrar-largos" ${f.mostrarLargos?'checked':''}></label>
+      <label class="wt-set-row"><span>Los que NO pasan el filtro</span><input type="checkbox" id="fp-mostrar-descartados" ${f.mostrarDescartados?'checked':''}></label>
+      <label class="wt-set-row"><span>Entrada / stop / objetivo</span><input type="checkbox" id="fp-mostrar-niveles" ${f.mostrarNiveles?'checked':''}></label>
+      <label class="wt-set-row"><span>Ventana del impulso</span><input type="checkbox" id="fp-mostrar-ventana" ${f.mostrarVentana?'checked':''}></label>
+      <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos setups dibujar</span><input type="number" id="fp-max-setups" min="1" max="60" step="1" value="${f.maxSetups}" style="width:70px"></div>
+    `;
   } else if (name === 'Manipulation Leg') {
     const ml = STATE.manipLeg;
     const sep = snParseRgba(ml.colSep);
@@ -12609,6 +12665,26 @@ function applyIndSettingsForm() {
     });
     saveFvgMultiTfState();
     if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate();
+  } else if (_indSettingsTarget === 'FVG Pullback') {
+    const g = id => document.getElementById(id);
+    const f = STATE.fvgPullback;
+    const num = (id, def, lo, hi) => { const v = Number(g(id).value); return (isFinite(v) && v>=lo && v<=hi) ? v : def; };
+    f.umbralCorto  = num('fp-umbral-corto', f.umbralCorto, 0.1, 5);
+    f.umbralLargo  = num('fp-umbral-largo', f.umbralLargo, 0.1, 5);
+    f.velasImpulso = Math.round(num('fp-velas-impulso', f.velasImpulso, 3, 50));
+    f.slCorto      = num('fp-sl-corto', f.slCorto, 0.01, 1e6);
+    f.slLargo      = num('fp-sl-largo', f.slLargo, 0.01, 1e6);
+    f.tpMult       = num('fp-tp-mult', f.tpMult, 0.1, 10);
+    f.maxToques    = Math.round(num('fp-max-toques', f.maxToques, 1, 10));
+    f.velasEspera  = Math.round(num('fp-velas-espera', f.velasEspera, 1, 50));
+    f.mostrarCortos      = g('fp-mostrar-cortos').checked;
+    f.mostrarLargos      = g('fp-mostrar-largos').checked;
+    f.mostrarDescartados = g('fp-mostrar-descartados').checked;
+    f.mostrarNiveles     = g('fp-mostrar-niveles').checked;
+    f.mostrarVentana     = g('fp-mostrar-ventana').checked;
+    f.maxSetups    = Math.round(num('fp-max-setups', f.maxSetups, 1, 60));
+    saveFvgPullbackState();
+    fpRecalc();   // cambiar umbral o stop cambia QUE setups pasan, no solo el dibujo
   } else if (_indSettingsTarget === 'Manipulation Leg') {
     const g = id => document.getElementById(id);
     const ml = STATE.manipLeg;
@@ -12708,6 +12784,7 @@ function removeIndicator(name){
     else if(name==='Fractal Model'){ STATE.fractalModel.enabled=false; saveFractalModelState(); if (window._fractalModelCanvasRequestUpdate) window._fractalModelCanvasRequestUpdate(); }
     else if(name==='Stat Map 2'){ STATE.statMap2.enabled=false; saveStatMap2State(); if (window._statMap2CanvasRequestUpdate) window._statMap2CanvasRequestUpdate(); }
     else if(name==='FVG Multi TF'){ STATE.fvgMultiTf.enabled=false; saveFvgMultiTfState(); if (window._fvgMultiTfCanvasRequestUpdate) window._fvgMultiTfCanvasRequestUpdate(); }
+    else if(name==='FVG Pullback'){ STATE.fvgPullback.enabled=false; saveFvgPullbackState(); if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate(); }
     else if(name==='Manipulation Leg'){ STATE.manipLeg.enabled=false; saveManipLegState(); if (window._manipLegCanvasRequestUpdate) window._manipLegCanvasRequestUpdate(); }
     else if(name==='Footprint Volume Profile'){ STATE.footprintVP.enabled=false; saveFootprintVPState(); _fvpSyncSubscription(); }
     else if(name==='RSI'){ destroyRsiChart(); }
@@ -15037,6 +15114,237 @@ class FvgMultiTfCanvasPrimitive {
 }
 
 // ══════════════════════════════════════════════════════════
+
+// ══════════════════════════════════════════════════════════
+//  FVG PULLBACK — la estrategia validada del usuario: hueco de valor
+//  justo en M15 + tendencia en M5 + filtro de IMPULSO DE ENTRADA.
+//
+//  Por que existe: el filtro de impulso es aritmetico (recorrido hacia el
+//  hueco dividido por el tamano medio de 12 velas) y NO se puede estimar a
+//  ojo mientras el precio se mueve — y es la mitad del rendimiento de la
+//  estrategia (PF 1,23 sin el filtro, 1,42 con el, validado fuera de
+//  muestra sobre NQ real de CME). Este indicador hace esa cuenta y marca
+//  el numero ya resuelto en el grafico.
+//
+//  Replica exacta de fvg_engine.py / fvg_dispersion.py del backtest:
+//    - M15 = 3 velas M5 agregadas al reloj (:00 :15 :30 :45)
+//    - hueco alcista: low[i] > high[i-2]   bajista: high[i] < low[i-2]
+//      disponible desde la PRIMERA vela M5 posterior al cierre de la 3a
+//    - tendencia M5 = fractal de 3 velas, confirmado en k+1; alcista si
+//      los 2 ultimos picos Y los 2 ultimos valles suben
+//    - toque = el precio entra al hueco con la tendencia a favor; para
+//      contar otro toque tiene que salir primero
+//    - el hueco muere si una vela CIERRA mas alla del borde lejano
+//    - impulso = (recorrido hacia el hueco en 12 velas) / (tamano medio
+//      de esas 12 velas), medido en la vela del TOQUE (no en la entrada)
+//    - la orden limite va en el borde LEJANO y vive desde la vela
+//      SIGUIENTE al toque; se cancela si la tendencia se da vuelta
+//
+//  Todo se calcula sobre M5 pedido al puente, no sobre las velas del
+//  chart: asi el indicador da lo mismo en cualquier timeframe y coincide
+//  con el backtest. Mismo patron de fetch+cache que Sniper (snFetchTf).
+
+const FP_REFRESH_MS = 5*60*1000;
+let _fpCache = {};
+function _fpEmptyEntry(){ return { m5:[], setups:[], fetchedAt:0, pending:false }; }
+
+// M15 por reloj a partir de M5, guardando el indice M5 donde cierra cada
+// vela (lo necesita availI, que es "la primera M5 posterior al cierre").
+function fpBuildM15(m5){
+  const out=[]; let cur=null, key=null;
+  for (let i=0;i<m5.length;i++){
+    const b=m5[i], k=Math.floor(b.time/900);
+    if (k!==key){ if(cur) out.push(cur);
+      cur={time:b.time,open:b.open,high:b.high,low:b.low,close:b.close,closeIdx:i}; key=k; }
+    else { cur.high=Math.max(cur.high,b.high); cur.low=Math.min(cur.low,b.low);
+           cur.close=b.close; cur.closeIdx=i; }
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+
+function fpTrend(m5){
+  const n=m5.length, st=new Array(n).fill(null), sh=[], sl=[];
+  for (let k=1;k<n-1;k++){
+    if (m5[k].high>m5[k-1].high && m5[k].high>m5[k+1].high) sh.push(m5[k].high);
+    if (m5[k].low <m5[k-1].low  && m5[k].low <m5[k+1].low ) sl.push(m5[k].low);
+    let s=null;
+    if (sh.length>=2 && sl.length>=2){
+      const up = sh[sh.length-1]>sh[sh.length-2] && sl[sl.length-1]>sl[sl.length-2];
+      const dn = sh[sh.length-1]<sh[sh.length-2] && sl[sl.length-1]<sl[sl.length-2];
+      s = up?'up':(dn?'down':null);
+    }
+    if (k+1<n) st[k+1]=s;
+  }
+  let last=null;
+  for (let i=0;i<n;i++){ if(st[i]!==null) last=st[i]; else st[i]=last; }
+  return st;
+}
+
+function fpFindFvgs(m15){
+  const out=[];
+  for (let i=2;i<m15.length;i++){
+    const a=m15[i-2], c=m15[i];
+    if (c.low > a.high) out.push({dir:'bull', bottom:a.high, top:c.low, availI:c.closeIdx+1, t0:a.time});
+    else if (c.high < a.low) out.push({dir:'bear', bottom:c.high, top:a.low, availI:c.closeIdx+1, t0:a.time});
+  }
+  return out;
+}
+
+// Impulso HACIA el hueco, medido en la vela i (el toque). Para una venta
+// el precio SUBE hacia el hueco (close - minimo); para una compra BAJA
+// (maximo - close). Invertir esto fue un bug real del backtest.
+function fpImpulso(m5, i, side, nVelas){
+  const lo=Math.max(0,i-(nVelas-1));
+  let sum=0, mn=Infinity, mx=-Infinity;
+  for (let k=lo;k<=i;k++){ sum+=m5[k].high-m5[k].low;
+    if(m5[k].low<mn) mn=m5[k].low; if(m5[k].high>mx) mx=m5[k].high; }
+  const rng=sum/(i-lo+1);
+  const abs = side==='short' ? (m5[i].close-mn) : (mx-m5[i].close);
+  return { rel: rng>0 ? abs/rng : 0, desde: lo };
+}
+
+function fpComputeSetups(m5, cfg){
+  if (m5.length < 60) return [];
+  const trend=fpTrend(m5), fvgs=fpFindFvgs(fpBuildM15(m5));
+  const out=[];
+  for (const f of fvgs){
+    const side = f.dir==='bull' ? 'long' : 'short';
+    const tdir = side==='long' ? 'up' : 'down';
+    const limite = f.dir==='bull' ? f.bottom : f.top;   // borde LEJANO
+    let dentro=false, n=0;
+    for (let i=f.availI;i<m5.length;i++){
+      const b=m5[i];
+      let esta;
+      if (f.dir==='bull'){ if (b.close<f.bottom) break; esta = b.low<=f.top; }
+      else               { if (b.close>f.top)    break; esta = b.high>=f.bottom; }
+      if (esta && !dentro && trend[i]===tdir){
+        n++;
+        if (n<=cfg.maxToques){
+          const imp=fpImpulso(m5,i,side,cfg.velasImpulso);
+          const umbral = side==='short' ? cfg.umbralCorto : cfg.umbralLargo;
+          const slPts  = side==='short' ? cfg.slCorto     : cfg.slLargo;
+          const sl = side==='long' ? limite-slPts : limite+slPts;
+          const tp = side==='long' ? limite+slPts*cfg.tpMult : limite-slPts*cfg.tpMult;
+          // la orden existe DESDE LA VELA SIGUIENTE al toque y muere a las
+          // cfg.velasEspera velas o cuando la tendencia se da vuelta
+          let fill=null, vive=0;
+          for (let k=i+1;k<Math.min(i+1+cfg.velasEspera,m5.length);k++){
+            vive=k-i;
+            if (trend[k]!==tdir) break;
+            if ((side==='long' && m5[k].low<=limite) || (side==='short' && m5[k].high>=limite)){ fill=k; break; }
+          }
+          out.push({ i, tTouch:b.time, side, fvg:f, limite, sl, tp, slPts,
+                     toque:n, imp:imp.rel, umbral, pasa:imp.rel<=umbral,
+                     impDesde:imp.desde, tImpDesde:m5[imp.desde].time,
+                     fill, tFill: fill!=null ? m5[fill].time : null,
+                     tFin: m5[Math.min(i+cfg.velasEspera, m5.length-1)].time });
+        }
+      }
+      dentro=esta;
+    }
+  }
+  out.sort((a,b)=>a.i-b.i);
+  return out;
+}
+
+async function fpEnsureData(symbol){
+  const entry=_fpCache[symbol];
+  const m5 = await snFetchTf(symbol, '5min', 1500);
+  if (m5) entry.m5 = m5;
+  entry.setups = entry.m5.length ? fpComputeSetups(entry.m5, STATE.fvgPullback) : [];
+  entry.fetchedAt = Date.now();
+  entry.pending = false;
+  if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
+}
+function fpGetData(symbol){
+  let e=_fpCache[symbol];
+  if (!e){ e=_fpCache[symbol]=_fpEmptyEntry(); e.pending=true; fpEnsureData(symbol); }
+  else if (!e.pending && Date.now()-e.fetchedAt > FP_REFRESH_MS){ e.pending=true; fpEnsureData(symbol); }
+  return e;
+}
+// Al cambiar cualquier parametro del filtro hay que recalcular, no solo
+// repintar: los umbrales cambian que setups pasan y los puntos de stop
+// mueven los niveles.
+function fpRecalc(){
+  Object.keys(_fpCache).forEach(s=>{
+    const e=_fpCache[s];
+    if (e && e.m5.length) e.setups = fpComputeSetups(e.m5, STATE.fvgPullback);
+  });
+  if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
+}
+
+let _fpScratchSvg=null, _fpDrawCache=null;
+function _fpComputeCalls(candles, lastTime){
+  const cfg=STATE.fvgPullback, data=fpGetData(STATE.symbol);
+  const key=_candlesFingerprint(candles)+'|'+STATE.timeframe+'|'+JSON.stringify(cfg)+'|'+data.fetchedAt;
+  if (_fpDrawCache && _fpDrawCache.key===key) return _fpDrawCache.calls;
+  if (!_fpScratchSvg) _fpScratchSvg=document.createElementNS(WT_SVG_NS,'svg');
+  const svg=_fpScratchSvg;
+  const hrBefore=(window._indicatorHitRegions||[]).length;
+  _wtRecordBuf=[];
+
+  const N='FVG Pullback';
+  const step = candles.length>1 ? candles[1].time-candles[0].time : 300;
+  let lista = data.setups.filter(s =>
+      (s.side==='short'?cfg.mostrarCortos:cfg.mostrarLargos) &&
+      (s.pasa || cfg.mostrarDescartados));
+  lista = lista.slice(-cfg.maxSetups);
+
+  lista.forEach(s=>{
+    const col = s.pasa ? cfg.colorOk : cfg.colorNo;
+    const t1 = wtNearestCandleTime(candles, s.fvg.t0);
+    const tEnd = wtNearestCandleTime(candles, s.tFin);
+    const t2 = Math.max(tEnd, t1+step);
+    // el hueco
+    wtRect(svg, t1, t2, s.fvg.top, s.fvg.bottom, cfg.colorHueco, 1, 'none', N);
+    // la ventana de 12 velas que mide el impulso
+    if (cfg.mostrarVentana){
+      const tw1=wtNearestCandleTime(candles, s.tImpDesde), tw2=wtNearestCandleTime(candles, s.tTouch);
+      wtRect(svg, tw1, tw2+step, s.fvg.top, s.fvg.bottom, cfg.colorVentana, 1, 'none', N);
+    }
+    // etiqueta con el numero ya resuelto
+    const txt = (s.pasa?'✓ ':'✗ ') + s.imp.toFixed(2).replace('.',',') + '× / ' +
+                s.umbral.toFixed(2).replace('.',',') + '×';
+    wtLabel(svg, wtNearestCandleTime(candles, s.tTouch),
+            s.side==='short' ? s.fvg.top : s.fvg.bottom, txt, col, N);
+    // niveles solo de los que pasan el filtro
+    if (s.pasa && cfg.mostrarNiveles){
+      const tl1=wtNearestCandleTime(candles, s.tTouch);
+      wtLine(svg, tl1, t2, s.limite, cfg.colorEntrada, 1, '',    N);
+      wtLine(svg, tl1, t2, s.sl,     cfg.colorSl,      1, '4,3', N);
+      wtLine(svg, tl1, t2, s.tp,     cfg.colorTp,      1, '4,3', N);
+    }
+  });
+
+  const calls=_wtRecordBuf; _wtRecordBuf=null;
+  while (svg.firstChild) svg.removeChild(svg.firstChild);
+  window._indicatorHitRegions=(window._indicatorHitRegions||[]).slice(0,hrBefore);
+  _fpDrawCache={key, calls};
+  return calls;
+}
+function paintFvgPullbackCanvas(ctx){
+  if (!STATE.fvgPullback.enabled || isIndicatorHidden('FVG Pullback')) return;
+  const candles=window._lastCandles||[];
+  if (candles.length<5) return;
+  _paintWtCallsToCanvas(ctx, _fpComputeCalls(candles, candles[candles.length-1].time), 'FVG Pullback');
+}
+class FvgPullbackCanvasPrimitive {
+  attached(param){ window._fvgPullbackCanvasRequestUpdate = () => param.requestUpdate(); }
+  detached(){ if (window._fvgPullbackCanvasRequestUpdate) delete window._fvgPullbackCanvasRequestUpdate; }
+  updateAllViews(){}
+  paneViews(){
+    return [{
+      zOrder: () => 'top',
+      renderer: () => ({
+        draw: (target) => { target.useMediaCoordinateSpace(({context:ctx}) => paintFvgPullbackCanvas(ctx)); },
+        drawBackground: () => {},
+      }),
+    }];
+  }
+}
+
+// ══════════════════════════════════════════════════════════
 //  MANIPULATION LEG ZENTINEL — port de "Manipulation Leg Zentinel" (Pine v6)
 //  Sella (retrospectivamente) cada vela HTF: final_dir = signo(close-open),
 //  manipulación = mecha contraria a final_dir. Reusa snHtfBucketKey (mismo
@@ -17209,6 +17517,7 @@ function restoreIndicatorsAndTools(s){
   STATE.fractalModel.enabled = STATE.indicators.includes('Fractal Model');
   STATE.statMap2.enabled = STATE.indicators.includes('Stat Map 2');
   STATE.fvgMultiTf.enabled = STATE.indicators.includes('FVG Multi TF');
+STATE.fvgPullback.enabled = STATE.indicators.includes('FVG Pullback');
   STATE.manipLeg.enabled = STATE.indicators.includes('Manipulation Leg');
   STATE.watchtowerCanvas.enabled = STATE.indicators.includes('Watchtower 2.0');
   STATE.footprintVP.enabled = STATE.indicators.includes('Footprint Volume Profile');
@@ -17966,6 +18275,7 @@ function createMainSeries(){
   candleSeries.attachPrimitive(new SweepsCanvasPrimitive());
   candleSeries.attachPrimitive(new FractalModelCanvasPrimitive());
   candleSeries.attachPrimitive(new FvgMultiTfCanvasPrimitive());
+  candleSeries.attachPrimitive(new FvgPullbackCanvasPrimitive());
   candleSeries.attachPrimitive(new ManipLegCanvasPrimitive());
   candleSeries.attachPrimitive(new FootprintVPCanvasPrimitive());
   applyMainSeriesColors();
