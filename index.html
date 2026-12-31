@@ -15146,7 +15146,24 @@ class FvgMultiTfCanvasPrimitive {
 
 const FP_REFRESH_MS = 5*60*1000;
 let _fpCache = {};
+const _fpReplayCache = {};  // ver fpGetData — una entrada por clave, atada al cutTime del replay
+const _fpReplayTimers = {}; // debounce por clave, mismo motivo que _snFvgReplayTimers
 function _fpEmptyEntry(){ return { m5:[], setups:[], fetchedAt:0, pending:false }; }
+
+// La clave del cache lleva la FUENTE, no solo el simbolo: "BTCUSDT" en
+// Binance y en Bybit son dos series distintas (y "NQ" del puente MT5 no
+// tiene nada que ver con el "NQ" de ningun dex). Sin esto, cambiar de
+// fuente sin cambiar de simbolo reusaba las velas de la fuente anterior.
+function _fpKey(symbol){ return STATE.dataSource + '|' + symbol; }
+
+// Cuantas velas M5 pedir. Binance y Bybit cortan los pedidos en 1000 velas
+// (ver el Math.min(...,1000) en fetchOhlcvBinance/fetchOhlcvBybit) y lo
+// hacen en silencio: pedirles 1500 devuelve 1000 sin error. Pedir el tope
+// real de cada fuente evita creer que estas mirando mas historia de la que
+// hay. MT5 e Hyperliquid si dan las 1500.
+function _fpBars(){
+  return (STATE.dataSource==='binance' || STATE.dataSource==='bybit') ? 1000 : 1500;
+}
 
 // M15 por reloj a partir de M5, guardando el indice M5 donde cierra cada
 // vela (lo necesita availI, que es "la primera M5 posterior al cierre").
@@ -15248,28 +15265,83 @@ function fpComputeSetups(m5, cfg){
   return out;
 }
 
-async function fpEnsureData(symbol){
-  const entry=_fpCache[symbol];
-  const m5 = await snFetchTf(symbol, '5min', 1500);
+async function fpEnsureData(key, symbol){
+  const entry=_fpCache[key];
+  const m5 = await snFetchTf(symbol, '5min', _fpBars());
   if (m5) entry.m5 = m5;
   entry.setups = entry.m5.length ? fpComputeSetups(entry.m5, STATE.fvgPullback) : [];
   entry.fetchedAt = Date.now();
   entry.pending = false;
   if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
 }
+
+async function fpEnsureDataReplay(symbol, cutTime, entry, targetBucket){
+  const m5 = await snFetchTf(symbol, '5min', _fpBars(), cutTime);
+  // El replay pudo haber seguido avanzando mientras el pedido viajaba: si
+  // ya no estamos en el bucket que pidio esta data, tirarla. Sin esto una
+  // respuesta lenta pisa una mas nueva y el dibujo retrocede solo.
+  if (entry.cutBucket !== targetBucket) return;
+  // Cortar en seco lo que este en cutTime o despues. Las fuentes tratan el
+  // "before"/endTime como INCLUSIVO, asi que devuelven una vela M5 de mas:
+  // la que todavia no existe en el instante que se reproduce. No alcanza
+  // para colar un setup (su availI cae fuera del array), pero si para
+  // confirmar un fractal de tendencia una vela antes de tiempo — fpTrend
+  // sella el swing de k mirando k+1, y ese k+1 seria la vela invisible.
+  entry.m5 = (m5 || []).filter(b => b.time < cutTime);
+  entry.setups = entry.m5.length ? fpComputeSetups(entry.m5, STATE.fvgPullback) : [];
+  entry.fetchedAt = Date.now();
+  entry.pending = false;
+  if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
+}
+
 function fpGetData(symbol){
-  let e=_fpCache[symbol];
-  if (!e){ e=_fpCache[symbol]=_fpEmptyEntry(); e.pending=true; fpEnsureData(symbol); }
-  else if (!e.pending && Date.now()-e.fetchedAt > FP_REFRESH_MS){ e.pending=true; fpEnsureData(symbol); }
+  const key=_fpKey(symbol);
+  // En replay el fetch de siempre NO sirve: trae las ultimas velas REALES
+  // sin importar en que punto del pasado esta cortado el replay, asi que
+  // dibujaria huecos y setups armados con velas que, para el instante que
+  // se esta reproduciendo, todavia no existian. Mismo problema y misma
+  // solucion que snGetFvgData: pedir con before=cutTime y cachear por
+  // (clave, cutTime), que al ser determinista no necesita expirar.
+  if (window._replay){
+    const candles = window._lastCandles||[];
+    const lastTime = candles.length ? candles[candles.length-1].time : 0;
+    const cutTime = lastTime + tfToSeconds(STATE.timeframe);
+    // Bucket de 300s: M5 es la vela mas fina que mira este indicador, por
+    // debajo de eso no hay nada que pueda cambiar. (Sniper redondea a 900
+    // porque su entrada mas fina es M15.)
+    const cutBucket = Math.floor(cutTime/300)*300;
+    let entry=_fpReplayCache[key];
+    if (!entry){ entry=_fpReplayCache[key]=Object.assign(_fpEmptyEntry(),{cutBucket:null,cutTime,pending:true}); }
+    if (entry.cutBucket !== cutBucket){
+      entry.cutBucket = cutBucket;
+      entry.cutTime = cutTime;
+      // Debounce: en reproduccion rapida el replay cruza varios buckets de
+      // M5 por segundo. Pedir en cada uno encola pedidos que van a estar
+      // obsoletos antes de contestar — con el puente MT5 (serializado por
+      // archivo + lock) eso directamente se atasca, y en las fuentes web
+      // es la forma mas rapida de comerse un rate limit.
+      clearTimeout(_fpReplayTimers[key]);
+      _fpReplayTimers[key] = setTimeout(()=>{
+        if (window._replay && entry.cutBucket === cutBucket) fpEnsureDataReplay(symbol, cutTime, entry, cutBucket);
+      }, 400);
+    }
+    return entry;
+  }
+  let e=_fpCache[key];
+  if (!e){ e=_fpCache[key]=_fpEmptyEntry(); e.pending=true; fpEnsureData(key, symbol); }
+  else if (!e.pending && Date.now()-e.fetchedAt > FP_REFRESH_MS){ e.pending=true; fpEnsureData(key, symbol); }
   return e;
 }
 // Al cambiar cualquier parametro del filtro hay que recalcular, no solo
 // repintar: los umbrales cambian que setups pasan y los puntos de stop
-// mueven los niveles.
+// mueven los niveles. Vale para los dos caches — si estas en replay
+// tocando el umbral, el que hay que recalcular es el de replay.
 function fpRecalc(){
-  Object.keys(_fpCache).forEach(s=>{
-    const e=_fpCache[s];
-    if (e && e.m5.length) e.setups = fpComputeSetups(e.m5, STATE.fvgPullback);
+  [_fpCache, _fpReplayCache].forEach(cache=>{
+    Object.keys(cache).forEach(k=>{
+      const e=cache[k];
+      if (e && e.m5.length) e.setups = fpComputeSetups(e.m5, STATE.fvgPullback);
+    });
   });
   if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
 }
@@ -15277,7 +15349,7 @@ function fpRecalc(){
 let _fpScratchSvg=null, _fpDrawCache=null;
 function _fpComputeCalls(candles, lastTime){
   const cfg=STATE.fvgPullback, data=fpGetData(STATE.symbol);
-  const key=_candlesFingerprint(candles)+'|'+STATE.timeframe+'|'+JSON.stringify(cfg)+'|'+data.fetchedAt;
+  const key=_candlesFingerprint(candles)+'|'+STATE.timeframe+'|'+JSON.stringify(cfg)+'|'+data.fetchedAt+'|'+(data.cutBucket||0);
   if (_fpDrawCache && _fpDrawCache.key===key) return _fpDrawCache.calls;
   if (!_fpScratchSvg) _fpScratchSvg=document.createElementNS(WT_SVG_NS,'svg');
   const svg=_fpScratchSvg;
