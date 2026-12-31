@@ -5505,6 +5505,7 @@ const FVG_PULLBACK_DEFAULTS = {
   mostrarDescartados:false, mostrarNiveles:true, mostrarVentana:true,
   mostrarSinEntrada:true, mostrarOcupadas:false,
   mostrarArmados:true, maxArmados:6,
+  alertas:true, alertaSonido:true,
   maxSetups:50,   // alcanza para los ~30 que pasan el filtro en 17 dias de M5
   colorHueco:'rgba(122,95,217,0.30)',
   colorGanada:'rgba(62,207,142,1)', colorPerdida:'rgba(239,91,91,1)',
@@ -12306,6 +12307,9 @@ function openIndicatorSettings(name) {
       <label class="wt-set-row"><span>Ventana del impulso</span><input type="checkbox" id="fp-mostrar-ventana" ${f.mostrarVentana?'checked':''}></label>
       <label class="wt-set-row"><span>Huecos armados <span style="opacity:.55">(vivos, sin gatillar)</span></span><input type="checkbox" id="fp-mostrar-armados" ${f.mostrarArmados?'checked':''}></label>
       <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos armados <span style="opacity:.55">(los más cerca del precio)</span></span><input type="number" id="fp-max-armados" min="1" max="30" step="1" value="${f.maxArmados}" style="width:70px"></div>
+      <div class="wt-set-row" style="border-bottom:none;padding-top:12px;color:var(--text-dim);font-size:11px;text-transform:uppercase">Aviso</div>
+      <label class="wt-set-row"><span>Avisar en la vela del toque <span style="opacity:.55">(solo los que pasan)</span></span><input type="checkbox" id="fp-alertas" ${f.alertas?'checked':''}></label>
+      <label class="wt-set-row"><span>Con sonido</span><input type="checkbox" id="fp-alerta-sonido" ${f.alertaSonido?'checked':''}></label>
       <div class="wt-set-row" style="gap:8px"><span style="flex:1">Cuántos setups dibujar <span style="opacity:.55">(se dibujan los más nuevos)</span></span><input type="number" id="fp-max-setups" min="1" max="300" step="1" value="${f.maxSetups}" style="width:70px"></div>
     `;
   } else if (name === 'Manipulation Leg') {
@@ -12697,6 +12701,8 @@ function applyIndSettingsForm() {
     f.mostrarVentana     = g('fp-mostrar-ventana').checked;
     f.mostrarArmados     = g('fp-mostrar-armados').checked;
     f.maxArmados   = Math.round(num('fp-max-armados', f.maxArmados, 1, 30));
+    f.alertas            = g('fp-alertas').checked;
+    f.alertaSonido       = g('fp-alerta-sonido').checked;
     f.maxSetups    = Math.round(num('fp-max-setups', f.maxSetups, 1, 300));
     saveFvgPullbackState();
     fpRecalc();   // cambiar umbral o stop cambia QUE setups pasan, no solo el dibujo
@@ -15163,7 +15169,24 @@ const FP_REFRESH_MS = 5*60*1000;
 let _fpCache = {};
 const _fpReplayCache = {};  // ver fpGetData — una entrada por clave, atada al cutTime del replay
 const _fpReplayTimers = {}; // debounce por clave, mismo motivo que _snFvgReplayTimers
-function _fpEmptyEntry(){ return { m5:[], setups:[], armados:[], fetchedAt:0, pending:false }; }
+function _fpEmptyEntry(){ return { m5:[], setups:[], armados:[], fetchedAt:0, pending:false,
+                                   bucket:null, inicializado:false, avisados:{} }; }
+
+// La vela M5 que acaba de cerrar. El puente/exchange devuelve tambien la
+// que se esta formando, y un "toque" detectado sobre una vela incompleta
+// es provisional: el precio todavia puede salirse antes del cierre. El
+// punto de decision de la estrategia es el CIERRE, asi que todo lo que
+// avisa mira solo barras cerradas.
+function _fpUltimaCerrada(m5){
+  // OJO con el reloj: los `time` de las velas vienen en el epoch "NY
+  // disfrazada de UTC" que usa toda la app (ver utcMsToNyFakeEpochSeconds),
+  // no en epoch real. Compararlos contra Date.now() los corre 5 horas y
+  // daba por CERRADA la vela que todavia se esta formando — justo el error
+  // que este chequeo existe para evitar.
+  const ahora=utcMsToNyFakeEpochSeconds(Date.now());
+  for (let i=m5.length-1;i>=0;i--) if (m5[i].time+300<=ahora) return i;
+  return -1;
+}
 
 // La clave del cache lleva la FUENTE, no solo el simbolo: "BTCUSDT" en
 // Binance y en Bybit son dos series distintas (y "NQ" del puente MT5 no
@@ -15430,7 +15453,39 @@ async function fpEnsureData(key, symbol){
   _fpCalcular(entry);
   entry.fetchedAt = Date.now();
   entry.pending = false;
+  fpAvisar(entry, symbol);
+  entry.inicializado = true;
   if (window._fvgPullbackCanvasRequestUpdate) window._fvgPullbackCanvasRequestUpdate();
+}
+
+// Aviso en la vela del TOQUE, que es el unico momento en que hay algo que
+// decidir: ahi ya esta el numero del impulso y la orden tiene que entrar
+// en la vela siguiente. Solo barras cerradas, solo lo que pasa el filtro,
+// y nunca en la primera carga (si no, al abrir el chart dispararia una
+// rafaga con toda la historia).
+function fpAvisar(entry, symbol){
+  const cfg=STATE.fvgPullback;
+  if (!cfg.enabled || !cfg.alertas || !entry.inicializado) return;
+  const ic=_fpUltimaCerrada(entry.m5);
+  if (ic<0) return;
+  const tc=entry.m5[ic].time;
+  for (const s of entry.setups){
+    if (!s.pasa || s.tTouch!==tc || entry.avisados[s.tTouch+'|'+s.side]) continue;
+    entry.avisados[s.tTouch+'|'+s.side]=1;
+    // El formateador de la serie respeta los decimales del instrumento
+    // (0,25 en el Nasdaq). fmt() no es global: usarlo rompia el aviso.
+    let f;
+    try { const pf=candleSeries.priceFormatter(); f=v=>pf.format(v); }
+    catch(e){ f=v=>String(v); }
+    showToast('FVG Pullback · ' + symbol + ' · ' + (s.side==='short'?'VENTA':'COMPRA') +
+              ' · impulso ' + _fpNum(s.imp,2) + '× de ' + _fpNum(s.umbral,2) + '× · ' +
+              'orden ' + f(s.limite) + ' · stop ' + f(s.sl) + ' · objetivo ' + f(s.tp) +
+              ' · vive ' + cfg.velasEspera + ' velas', 'warn', 20000);
+    if (cfg.alertaSonido && typeof alertBeep==='function') alertBeep();
+  }
+  // no dejar crecer el registro para siempre
+  const claves=Object.keys(entry.avisados);
+  if (claves.length>200) claves.slice(0,100).forEach(k=>delete entry.avisados[k]);
 }
 
 async function fpEnsureDataReplay(symbol, cutTime, entry, targetBucket){
@@ -15485,9 +15540,18 @@ function fpGetData(symbol){
     }
     return entry;
   }
+  // Atado al CIERRE de la vela M5, no a un reloj de 5 minutos sueltos:
+  // la estrategia decide en el cierre, y con un intervalo libre el aviso
+  // podia llegar con casi una vela de atraso — la orden vive 6 velas, asi
+  // que eso se come buena parte de la ventana. Los 6 segundos de gracia
+  // son para que la fuente ya tenga la vela cerrada cuando se la pide.
+  // El bucket se puede calcular con cualquiera de los dos relojes: el
+  // corrimiento NY es un numero entero de horas, multiplo de 300, asi que
+  // los bordes de vela caen en el mismo lugar.
+  const bucket = Math.floor((utcMsToNyFakeEpochSeconds(Date.now()) - 6) / 300);
   let e=_fpCache[key];
-  if (!e){ e=_fpCache[key]=_fpEmptyEntry(); e.pending=true; fpEnsureData(key, symbol); }
-  else if (!e.pending && Date.now()-e.fetchedAt > FP_REFRESH_MS){ e.pending=true; fpEnsureData(key, symbol); }
+  if (!e){ e=_fpCache[key]=_fpEmptyEntry(); e.pending=true; e.bucket=bucket; fpEnsureData(key, symbol); }
+  else if (!e.pending && e.bucket!==bucket){ e.pending=true; e.bucket=bucket; fpEnsureData(key, symbol); }
   return e;
 }
 // Al cambiar cualquier parametro del filtro hay que recalcular, no solo
@@ -15525,6 +15589,20 @@ function _fpActualizarResumen(lista, armados){
     e.style.color = !ops.length ? 'var(--text-dim)'
                   : (R>=0 ? 'rgba(62,207,142,1)' : 'rgba(239,91,91,1)'); });
 }
+
+// El chequeo de cierre de vela vive en fpGetData, que corre al repintar.
+// Si el chart esta quieto (sin ticks, mercado lento, pestana de fondo) no
+// se repinta y el aviso no llegaria nunca. Este reloj lo despierta.
+let _fpReloj=null;
+function fpArrancarReloj(){
+  if (_fpReloj) return;
+  _fpReloj=setInterval(()=>{
+    if (!STATE.fvgPullback || !STATE.fvgPullback.enabled) return;
+    if (window._replay) return;      // en replay manda el corte, no el reloj
+    try { fpGetData(STATE.symbol); } catch(e){}
+  }, 5000);
+}
+fpArrancarReloj();
 
 let _fpScratchSvg=null, _fpDrawCache=null;
 function _fpComputeCalls(candles, lastTime){
